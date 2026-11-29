@@ -7,6 +7,9 @@ providers:
     type: mock
     error_rate: 1.0
     error: rate_limit
+  mock-slow:
+    type: mock
+    latency_ms: 300
 
 models:
   mock:
@@ -16,4 +19,7 @@ models:
     output_price: 2.0
   mock-fail:
     provider: mock-fail
+    model: mock-model
+  mock-slow:
+    provider: mock-slow
     model: mock-model

@@ -3,7 +3,7 @@
 import json
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 from app.providers.base import ProviderError, StreamChunk, Usage
 from app.schemas.openai import ChatCompletionChunk, ChoiceDelta, ChunkChoice, CompletionUsage
@@ -22,7 +22,7 @@ async def openai_sse(
         rest: AsyncIterator[StreamChunk],
         model: str,
         include_usage: bool,
-        on_finish: Callable[[Usage | None, ProviderError | None], None],
+        on_finish: Callable[[Usage | None, ProviderError | None], Awaitable[None]],
 )-> AsyncIterator[str]:
 
     chunk_id = f"chatcmpl-{uuid.uuid4().hex}" #same id + created for every chunk
@@ -69,7 +69,7 @@ async def openai_sse(
         yield _sse(json.dumps({"error": {"message": str(e)}}))
     finally:
         # Runs however the stream ends: success, provider error, or client disconnect
-        on_finish(usage, error)
+        await on_finish(usage, error)
 
     # Tells the client the stream is finished
     yield _sse("[DONE]")

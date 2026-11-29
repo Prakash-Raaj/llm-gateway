@@ -53,3 +53,56 @@ async def test_reset_time_grows_as_bucket_empties(limiter):
 
     assert 900 <= first.reset_ms <= 1000
     assert 9_000 <= last.reset_ms <= 10_000
+
+
+# --- TPM: take N tokens and reconcile ---
+
+async def test_take_tokens_spends_the_amount(limiter):
+    result = await limiter.take_tokens(key_id=1, tpm=1000, amount=300)
+    assert result.allowed is True
+    assert result.remaining == 700
+
+
+async def test_take_tokens_refused_when_short(limiter):
+    await limiter.take_tokens(key_id=1, tpm=1000, amount=700)
+    result = await limiter.take_tokens(key_id=1, tpm=1000, amount=400)
+
+    assert result.allowed is False
+    assert result.remaining == 300  # a refused request takes nothing
+    # 100 tokens short at 1000/min (1 token per 60 ms) -> about 6 seconds
+    assert 5_900 <= result.retry_after_ms <= 6_000
+
+
+
+async def test_refund_gives_tokens_back(limiter):
+    await limiter.take_tokens(key_id=1, tpm=1000, amount=500)
+    result = await limiter.adjust_tokens(key_id=1, tpm=1000, delta=-300)
+    assert result.remaining == 800
+
+async def test_refund_cannot_overfill(limiter):
+    await limiter.take_tokens(key_id=1, tpm=1000, amount=100)
+    result = await limiter.adjust_tokens(key_id=1, tpm=1000, delta=-500)
+    assert result.remaining == 1000
+
+
+async def test_extra_charge_can_go_into_debt(limiter):
+    await limiter.take_tokens(key_id=1, tpm=1000, amount=900)
+    result = await limiter.adjust_tokens(key_id=1, tpm=1000, delta=300)  # used more than reserved
+
+    assert result.allowed is True  # a forced charge always applies
+    assert result.remaining == 0   # bucket is at -200, shown as 0
+    # Paying off the debt: even 1 token needs ~201 tokens of refill (~12 s)
+    blocked = await limiter.take_tokens(key_id=1, tpm=1000, amount=1)
+    assert blocked.allowed is False
+    assert blocked.retry_after_ms > 12_000
+
+
+async def test_concurrent_reservations_never_exceed_limit(limiter):
+    # 20 requests of 100 tokens at once against 1000 TPM -> exactly 10 fit
+    results = await asyncio.gather(*[limiter.take_tokens(key_id=1, tpm=1000, amount=100) for _ in range(20)])
+    assert sum(r.allowed for r in results) == 10
+
+
+async def test_rpm_and_tpm_buckets_are_separate(limiter):
+    await limiter.take_tokens(key_id=1, tpm=1000, amount=1000)  # TPM empty
+    assert (await limiter.hit(key_id=1, rpm=60)).allowed is True  # RPM unaffected

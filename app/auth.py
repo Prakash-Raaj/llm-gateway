@@ -15,6 +15,7 @@ class ApiKey(BaseModel):
     id: int
     name: str
     rpm_limit: int
+    tpm_limit: int
 
 
 # New random key: "gw_" + 32 random bytes as URL-safe text
@@ -39,7 +40,7 @@ async def require_api_key(
         raise _unauthorized("Missing API Key")
 
     row = await request.app.state.db.fetchrow(
-        "SELECT id, name, rpm_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+        "SELECT id, name, rpm_limit, tpm_limit FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
         hash_key(creds.credentials)
     )
     if row is None:

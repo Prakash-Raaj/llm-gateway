@@ -19,12 +19,10 @@ async def fake_stream(chunks, fail=False):
 # Run openai_sse and record every on_finish call
 async def run(first, rest, include_usage=False):
     calls = []
-    events = [
-        e async for e in openai_sse(
-            first, rest, "test-model", include_usage, 
-            on_finish=lambda usage, error:calls.append((usage, error))
-        )
-    ]
+    async def on_finish(usage, error):
+        calls.append((usage, error))
+
+    events = [e async for e in openai_sse(first, rest, "test-model", include_usage, on_finish)]
     return parse(events), calls
 
 

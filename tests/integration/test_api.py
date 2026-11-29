@@ -129,6 +129,12 @@ async def test_successful_response_has_rate_limit_headers(client, api_key):
     assert int(res.headers["X-RateLimit-Reset-Requests"]) >= 1
     assert "Retry-After" not in res.headers
 
+    # After reconcile, only the real usage is charged, not the estimate
+    used = res.json()["usage"]["total_tokens"]
+    assert res.headers["X-RateLimit-Limit-Tokens"] == "100000"
+    # A range: at 100k TPM the bucket refills ~2 tokens per ms while the request runs
+    assert 100_000 - used <= int(res.headers["X-RateLimit-Remaining-Tokens"]) <= 100_000
+
 async def test_streaming_response_has_rate_limit_headers(client, api_key):
     res = await client.post(URL, json={**BODY, "stream": True}, headers=auth(api_key["key"]))
 
@@ -138,3 +144,61 @@ async def test_streaming_response_has_rate_limit_headers(client, api_key):
 async def test_admin_routes_have_no_rate_limit_headers(client, admin_headers):
     res = await client.get("/admin/keys", headers=admin_headers)
     assert "X-RateLimit-Limit-Requests" not in res.headers
+
+
+# --- Token (TPM) limit ---
+
+async def create_key(client, admin_headers, **limits) -> str:
+    res = await client.post("/admin/keys", json={"name": "t", **limits}, headers=admin_headers)
+    return res.json()["key"]
+
+
+async def test_in_flight_reservations_hit_the_token_limit(client, admin_headers):
+    # mock-slow takes 300 ms, so all 3 reservations are held at the same time
+    body = {**BODY, "model": "mock-slow", "max_tokens": 1000}  # ~1,007 tokens each
+    key = await create_key(client, admin_headers, tpm_limit=2500)
+
+    results = await asyncio.gather(*[client.post(URL, json=body, headers=auth(key)) for _ in range(3)])
+    codes = sorted(r.status_code for r in results)
+    assert codes == [200, 200, 429]
+
+    [limited] = [r for r in results if r.status_code == 429]
+    assert "tokens per minute" in limited.json()["detail"]
+    assert int(limited.headers["Retry-After"]) >= 1
+
+
+async def test_unused_tokens_are_refunded(client, admin_headers):
+    # Each request reserves ~1,007 but really uses 5; without refunds the 3rd would get 429
+    body = {**BODY, "max_tokens": 1000}
+    key = await create_key(client, admin_headers, tpm_limit=2500)
+
+    for _ in range(5):
+        assert (await client.post(URL, json=body, headers=auth(key))).status_code == 200
+
+
+async def test_streamed_requests_are_refunded(client, admin_headers):
+    body = {**BODY, "stream": True, "max_tokens": 1000}
+    key = await create_key(client, admin_headers, tpm_limit=2500)
+
+    for _ in range(5):
+        assert (await client.post(URL, json=body, headers=auth(key))).status_code == 200
+
+
+async def test_failed_requests_are_refunded(client, admin_headers):
+    # mock-fail always errors; it used no tokens, so the whole reservation comes back
+    body = {**BODY, "model": "mock-fail", "max_tokens": 1000}
+    key = await create_key(client, admin_headers, tpm_limit=1500)
+
+    for _ in range(3):
+        res = await client.post(URL, json=body, headers=auth(key))
+        assert res.status_code == 429
+        assert "failure" in res.json()["detail"]  # the provider's 429, not our TPM limit
+
+
+async def test_request_bigger_than_the_whole_limit_gets_400(client, admin_headers):
+    res = await client.post("/admin/keys", json={"name": "t", "tpm_limit": 500}, headers=admin_headers)
+    key = res.json()["key"]
+
+    res = await client.post(URL, json={**BODY, "max_tokens": 1000}, headers=auth(key))
+    assert res.status_code == 400
+    assert "lower max_tokens" in res.json()["detail"]

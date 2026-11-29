@@ -13,7 +13,7 @@ from app.config import load_config
 from app.db import init_db
 from app.providers.base import ChatRequest, Message, ProviderError, ProviderUnavailableError, RateLimitError, Usage
 from app.providers.registry import build_providers
-from app.ratelimit import RateLimiter, rate_limit
+from app.ratelimit import RateLimiter, rate_limit, reconcile_tokens, reserve_tokens
 from app.schemas.openai import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -22,6 +22,7 @@ from app.schemas.openai import (
     CompletionUsage,
 )
 from app.streaming import openai_sse
+from app.tokens import estimate_request_tokens
 from app.usage import UsageLogger, UsageRecord
 
 
@@ -68,7 +69,7 @@ async def health():
 
 @app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 
-async def chat_completions(body: ChatCompletionRequest, api_key : ApiKey = Depends(rate_limit)):
+async def chat_completions(body: ChatCompletionRequest, request: Request, api_key : ApiKey = Depends(rate_limit)):
     start = time.perf_counter()
     # Find which provider handles this model name
     route = app.state.config.models.get(body.model)
@@ -95,6 +96,14 @@ async def chat_completions(body: ChatCompletionRequest, api_key : ApiKey = Depen
         raise HTTPException(404, f"Unknown model '{body.model}'")
     provider = app.state.providers[route.provider]
 
+
+    reserved = await reserve_tokens(request, api_key, estimate_request_tokens(body))
+
+    # Replace the reservation with what was really used (refund if the call failed)
+    async def settle(usage: Usage | None) -> None:
+        used = usage.input_tokens + usage.output_tokens if usage else 0
+        await reconcile_tokens(request, api_key, reserved, used)
+
     req = ChatRequest(
         model=route.model,   # provider's real model ID, not the client's name
         messages= [Message(**m.model_dump()) for m in body.messages],
@@ -109,13 +118,15 @@ async def chat_completions(body: ChatCompletionRequest, api_key : ApiKey = Depen
         except ProviderError as e:
             http_error = to_http_error(e)
             record(http_error.status_code, error=str(e))
+            await settle(None)
             raise to_http_error(e) from e
 
-        def on_finish(usage:Usage|None, error:ProviderError|None)-> None:
+        async def on_finish(usage:Usage|None, error:ProviderError|None)-> None:
             if error is None:
                 record(200, usage)
             else:
                 record(to_http_error(error).status_code, usage, str(error))
+            await settle(usage)
 
         include_usage = bool(body.stream_options and body.stream_options.include_usage)
         return StreamingResponse(
@@ -128,9 +139,11 @@ async def chat_completions(body: ChatCompletionRequest, api_key : ApiKey = Depen
     except ProviderError as e:
         http_error = to_http_error(e)
         record(http_error.status_code, error=str(e))
+        await settle(None)
         raise http_error from e
 
     record(200, res.usage)
+    await settle(res.usage)
     return ChatCompletionResponse(
         model=res.model,
         choices=[Choice(message=ChatMessage(role="assistant", content=res.content))],
