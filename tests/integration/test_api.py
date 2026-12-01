@@ -304,3 +304,90 @@ async def test_flaky_provider_with_retries_almost_always_succeeds(client, admin_
     # 3 attempts: a request only fails if all 3 fail, 0.3^3 = 2.7%, so ~97% succeed
     successes = await count_successes(client, admin_headers)
     assert successes >= 95
+
+# --- Fallbacks ---
+
+def count_calls(monkeypatch, provider_name: str) -> list:
+    """Wrap a provider's chat so the test can see how often it was called."""
+    provider = app.state.providers[provider_name]
+    real_chat = provider.chat
+    calls = []
+
+    async def counting_chat(req):
+        calls.append(req)
+        return await real_chat(req)
+
+    monkeypatch.setattr(provider, "chat", counting_chat)
+    return calls
+
+
+async def test_falls_back_when_primary_keeps_failing(client, api_key, monkeypatch):
+    primary = count_calls(monkeypatch, "mock-fail")
+    res = await client.post(URL, json={**BODY, "model": "fail-then-mock"}, headers=auth(api_key["key"]))
+
+    assert res.status_code == 200
+    assert res.json()["choices"][0]["message"]["content"] == "hello from mock"  # served by `mock`
+    assert len(primary) == 3  # the primary was retried first, then we fell back
+
+    assert res.headers["X-Gateway-Provider"] == "mock"
+
+    # Logged as served by the fallback, priced with the fallback's prices
+    [row] = await wait_for_usage()
+    assert row["model"] == "fail-then-mock"  # what the client asked for
+    assert row["provider"] == "mock"         # who actually answered
+    assert row["fallback"] is True
+    assert float(row["cost_usd"]) > 0        # mock has prices; mock-fail has none
+
+async def test_bad_key_falls_back_without_retrying(client, api_key, monkeypatch):
+    primary = count_calls(monkeypatch, "mock-auth")
+    res = await client.post(URL, json={**BODY, "model": "auth-then-mock"}, headers=auth(api_key["key"]))
+
+    assert res.status_code == 200
+    assert len(primary) == 1  # a bad key won't fix itself: no retries, straight to the fallback
+
+
+async def test_stream_falls_back(client, api_key):
+    body = {**BODY, "model": "fail-then-mock", "stream": True}
+    res = await client.post(URL, json=body, headers=auth(api_key["key"]))
+
+    assert res.status_code == 200
+    assert '"content":"hello"' in res.text  # first word streamed by the fallback
+    assert res.headers["X-Gateway-Provider"] == "mock"
+
+    [row] = await wait_for_usage()
+    assert row["provider"] == "mock"
+    assert row["fallback"] is True
+
+async def test_all_routes_failing_returns_last_error(client, api_key):
+    # all-fail: mock-fail (429) -> mock-auth (bad key, last) -> 502
+    res = await client.post(URL, json={**BODY, "model": "all-fail"}, headers=auth(api_key["key"]))
+    assert res.status_code == 502
+
+
+async def test_bad_request_does_not_fall_back(client, api_key, monkeypatch):
+    async def bad_chat(req):
+        raise BadRequestError("invalid input")
+
+    monkeypatch.setattr(app.state.providers["mock-fail"], "chat", bad_chat)
+    fallback = count_calls(monkeypatch, "mock")
+
+    res = await client.post(URL, json={**BODY, "model": "fail-then-mock"}, headers=auth(api_key["key"]))
+    assert res.status_code == 400
+    assert fallback == []  # the client's input is the problem; another provider won't fix it
+
+
+async def test_normal_request_is_not_marked_as_fallback(client, api_key):
+    res = await client.post(URL, json=BODY, headers=auth(api_key["key"]))
+    assert res.headers["X-Gateway-Provider"] == "mock"
+
+    [row] = await wait_for_usage()
+    assert row["provider"] == "mock"
+    assert row["fallback"] is False
+
+
+async def test_failed_request_logs_requested_provider(client, api_key):
+    await client.post(URL, json={**BODY, "model": "all-fail"}, headers=auth(api_key["key"]))
+
+    [row] = await wait_for_usage()
+    assert row["provider"] == "mock-fail"  # nobody served it, so log what was requested
+    assert row["fallback"] is False

@@ -9,6 +9,7 @@ from app.providers.base import (
     ChatRequest,
     ChatResponse,
     Provider,
+    ProviderAuthError,
     ProviderError,
     ProviderUnavailableError,
     RateLimitError,
@@ -21,6 +22,7 @@ ERRORS: dict[str, type[ProviderError]] = {
     "rate_limit": RateLimitError,
     "unavailable": ProviderUnavailableError,
     "bad_request": BadRequestError,
+    "auth": ProviderAuthError
 }
 
 

@@ -50,3 +50,41 @@ def test_real_config_loads():
     config = load_config("config/models.yaml")
     assert config.retry.max_attempts >= 1
 
+
+# --- Fallbacks ---
+
+def make_config(models: dict) -> GatewayConfig:
+    return GatewayConfig(providers={"p": {"type": "mock"}}, models=models)
+
+
+def test_chain_is_model_then_fallbacks_in_order():
+    config = make_config({
+        "a": {"provider": "p", "model": "model-a", "fallbacks": ["b", "c"]},
+        "b": {"provider": "p", "model": "model-b"},
+        "c": {"provider": "p", "model": "model-c"},
+    })
+    assert [r.model for r in config.chain("a")] == ["model-a", "model-b", "model-c"]
+
+
+def test_model_without_fallbacks_is_a_chain_of_one():
+    config = make_config({"a": {"provider": "p", "model": "model-a"}})
+    assert [r.model for r in config.chain("a")] == ["model-a"]
+
+
+def test_unknown_fallback_is_rejected():
+    with pytest.raises(ValidationError, match="unknown fallback"):
+        make_config({"a": {"provider": "p", "model": "m", "fallbacks": ["typo"]}})
+
+
+def test_self_fallback_is_rejected():
+    with pytest.raises(ValidationError, match="lists itself"):
+        make_config({"a": {"provider": "p", "model": "m", "fallbacks": ["a"]}})
+
+
+def test_duplicate_fallback_is_rejected():
+    with pytest.raises(ValidationError, match="twice"):
+        make_config({
+            "a": {"provider": "p", "model": "m", "fallbacks": ["b", "b"]},
+            "b": {"provider": "p", "model": "m"},
+        })
+

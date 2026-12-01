@@ -24,6 +24,10 @@ providers:
     type: mock
     error_rate: 0.3
     seed: 42
+  mock-auth:
+    type: mock
+    error_rate: 1.0
+    error: auth
 
 models:
   mock:
@@ -43,3 +47,20 @@ models:
   mock-flaky:
     provider: mock-flaky
     model: mock-model
+  mock-auth:
+    provider: mock-auth
+    model: mock-model
+
+  # Fallback chains
+  fail-then-mock:
+    provider: mock-fail
+    model: mock-model
+    fallbacks: [mock]
+  auth-then-mock:
+    provider: mock-auth
+    model: mock-model
+    fallbacks: [mock]
+  all-fail:
+    provider: mock-fail
+    model: mock-model
+    fallbacks: [mock-auth]

@@ -28,6 +28,10 @@ providers:
     type: mock
     error_rate: 1.0
     error: rate_limit
+  mock-flaky:
+    type: mock
+    latency_ms: 200   # slow enough to see the extra time retries add
+    error_rate: 0.3
 
 # Model name the client sends -> which provider + that provider's real model ID
 models:
@@ -39,6 +43,7 @@ models:
   groq-gpt-oss:
     provider: groq
     model: openai/gpt-oss-20b
+    fallbacks: [gemini-flash, llama3.2]   # if Groq fails: try these, in this order
     input_price: 0.075
     output_price: 0.30
   gemini-flash:
@@ -53,4 +58,7 @@ models:
     output_price: 2.0
   mock-fail:
     provider: mock-fail
+    model: mock-model
+  mock-flaky:
+    provider: mock-flaky
     model: mock-model

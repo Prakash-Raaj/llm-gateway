@@ -4,16 +4,18 @@ from contextlib import asynccontextmanager
 
 import asyncpg
 import redis.asyncio as redis
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
 from app.admin import router as admin_router
 from app.auth import ApiKey
-from app.config import load_config
+from app.config import ModelRoute, load_config
 from app.db import init_db
 from app.providers.base import (
     ChatRequest,
     Message,
+    Provider,
+    ProviderAuthError,
     ProviderError,
     ProviderTimeoutError,
     ProviderUnavailableError,
@@ -22,7 +24,7 @@ from app.providers.base import (
 )
 from app.providers.registry import build_providers
 from app.ratelimit import RateLimiter, rate_limit, reconcile_tokens, reserve_tokens
-from app.resilience import with_retries
+from app.resilience import call_with_fallbacks
 from app.schemas.openai import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -78,33 +80,40 @@ async def health():
 
 @app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
 
-async def chat_completions(body: ChatCompletionRequest, request: Request, api_key : ApiKey = Depends(rate_limit)):
+async def chat_completions(body: ChatCompletionRequest, 
+                           request: Request, 
+                           response: Response,
+                           api_key : ApiKey = Depends(rate_limit)):
     start = time.perf_counter()
     # Find which provider handles this model name
     route = app.state.config.models.get(body.model)
 
     # Queue one usage row (instant; written to postgres in the background)
-    def record(status: int, usage: Usage|None = None, error: str | None = None)-> None:
+    def record(status: int, usage: Usage|None = None, 
+               error: str | None = None, 
+               served: ModelRoute | None = None)-> None:
         usage = usage or Usage()
+        used = served or route  # who answered; if nobody did, the requested route
         app.state.usage.log(UsageRecord(
             api_key_id= api_key.id,
-            model= body.model, 
-            provider= route.provider if route else None,
-            provider_model=route.model if route else None,
+            model= body.model,
+            provider= used.provider if used else None,
+            provider_model=used.model if used else None,
             stream = body.stream,
             status_code=status,
             prompt_tokens=usage.input_tokens,
             completion_tokens=usage.output_tokens,
             latency_ms=int((time.perf_counter()-start) * 1000),
-            cost_usd=route.cost(usage.input_tokens, usage.output_tokens) if route else 0.0,
-            error=error
+            cost_usd=used.cost(usage.input_tokens, usage.output_tokens) if used else 0.0,  # served model's prices
+            error=error,
+            fallback=served is not None and served is not route
         ))
 
     if route is None:
         record(404, error="unknown model")
         raise HTTPException(404, f"Unknown model '{body.model}'")
-    provider = app.state.providers[route.provider]
-
+    # provider = app.state.providers[route.provider]
+    routes = app.state.config.chain(body.model)
 
     reserved = await reserve_tokens(request, api_key, estimate_request_tokens(body))
 
@@ -120,15 +129,20 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
         max_tokens=body.max_tokens
     )
 
+
+    def request_for(r:ModelRoute) -> ChatRequest:
+        return req.model_copy(update={"model":r.model})
+
     if body.stream:
     # Start a fresh stream and wait for its first chunk (so early errors get a real status code)
-        async def open_stream():
-            chunks = provider.stream(req)
+        async def open_stream(r:ModelRoute, p:Provider):
+            chunks = p.stream(request_for(r))
             return await anext(chunks), chunks
 
         try:
             # Retry only up to the first chunk: once text reaches the client, we can't start over
-            first, chunks = await with_retries(open_stream, provider, app.state.config.retry)
+            (first, chunks), served = await call_with_fallbacks(routes, 
+                                    app.state.providers, app.state.config.retry, open_stream)
         except ProviderError as e:
             http_error = to_http_error(e)
             record(http_error.status_code, error=str(e))
@@ -137,26 +151,32 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
 
         async def on_finish(usage:Usage|None, error:ProviderError|None)-> None:
             if error is None:
-                record(200, usage)
+                record(200, usage, served=served)
             else:
-                record(to_http_error(error).status_code, usage, str(error))
+                record(to_http_error(error).status_code, usage, str(error), served=served)
             await settle(usage)
 
         include_usage = bool(body.stream_options and body.stream_options.include_usage)
         return StreamingResponse(
-            openai_sse(first, chunks, route.model, include_usage, on_finish),
+            openai_sse(first, chunks, served.model, include_usage, on_finish),
             media_type="text/event-stream",
+            headers={"X-Gateway-Provider": served.provider}
         )
 
     try:
-        res = await with_retries(lambda: provider.chat(req), provider, app.state.config.retry)
+        # res, served = await ca(lambda: provider.chat(req), provider, app.state.config.retry)
+
+        res, served = await call_with_fallbacks(
+            routes, app.state.providers, app.state.config.retry, lambda r, p: p.chat(request_for(r))
+        )
     except ProviderError as e:
         http_error = to_http_error(e)
         record(http_error.status_code, error=str(e))
         await settle(None)
         raise http_error from e
 
-    record(200, res.usage)
+    record(200, res.usage, served=served)
+    response.headers["X-Gateway-Provider"] = served.provider
     await settle(res.usage)
     return ChatCompletionResponse(
         model=res.model,
@@ -173,6 +193,8 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
 def to_http_error(e: ProviderError) -> HTTPException:
     if isinstance(e, RateLimitError):
         return HTTPException(429, str(e))
+    if isinstance(e, ProviderAuthError):  # our key for the provider is bad: not the client's fault
+        return HTTPException(502, str(e))
     if isinstance(e, ProviderTimeoutError):
         return HTTPException(504, str(e))
     if isinstance(e, ProviderUnavailableError):

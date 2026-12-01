@@ -22,6 +22,7 @@ class ModelRoute(BaseModel):
     model: str      # provider's real model ID
     input_price: float = 0.0
     output_price: float = 0.0
+    fallbacks: list[str] = [] # other model names to try, in order if this one fails
 
     def cost(self, input_tokens: int, output_tokens: int)-> float:
         return (input_tokens * self.input_price + output_tokens * self.output_price) / 1_000_000
@@ -45,6 +46,22 @@ class GatewayConfig(BaseModel):
                 raise ValueError(f"model '{name}' uses unknown provider '{route.provider}'")
         return self
 
+    @model_validator(mode="after")
+    def check_fallbacks(self):
+        for name, route in self.models.items():
+            for fb in route.fallbacks:
+                if fb == name:
+                    raise ValueError(f"model '{name}' lists itself as a fallback")
+                if fb not in self.models:
+                    raise ValueError(f"model '{name}' has an unknown fallback")
+                if len(set(route.fallbacks)) != len(route.fallbacks):
+                    raise ValueError(f"model '{name} lists a fallback twice")
+        return self
+
+    # the routes to try for a model, in order: the model itself, then its fallbacks
+    def chain(self, name: str)-> list[ModelRoute]:
+        route = self.models[name]
+        return [route] + [self.models[fb] for fb in route.fallbacks]
 # Read the YAML file and validate it with the models above
 def load_config(path: str = "config/models.yaml") -> GatewayConfig:
     data = yaml.safe_load(Path(path).read_text())

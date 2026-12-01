@@ -20,11 +20,12 @@ class UsageRecord(BaseModel):
     latency_ms : int
     cost_usd : float = 0.0
     error: str | None = None
+    fallback : bool = False # served by a fallback, not the requestor model
 
 INSERT_SQL = """
 INSERT INTO usage_logs (api_key_id, model, provider, provider_model, stream, status_code,
-                        prompt_tokens, completion_tokens, latency_ms, cost_usd, error)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                        prompt_tokens, completion_tokens, latency_ms, cost_usd, error, fallback)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 """
 
 # Collects records in memory and writes them to Postgres in the background
@@ -63,7 +64,7 @@ class UsageLogger:
         await self.pool.executemany(INSERT_SQL, [
             (r.api_key_id, r.model, r.provider, r.provider_model, r.stream,
              r.status_code, r.prompt_tokens, r.completion_tokens, r.latency_ms,
-             r.cost_usd, r.error) for r in batch
+             r.cost_usd, r.error, r.fallback) for r in batch
         ])
 
     # Stop the worker and write whatever is still in the queue (call at shutdown)

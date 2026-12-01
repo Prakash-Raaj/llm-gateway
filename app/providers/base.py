@@ -59,6 +59,8 @@ class ProviderError(Exception):
 class RateLimitError(ProviderError):
     """429 from provider -> try another provider."""
 
+class ProviderAuthError(ProviderError):
+    """401/403: bad or missing key -> don't retry, but do fall back."""
 
 class ProviderUnavailableError(ProviderError):
     """5xx or timeout -> try another provider."""
@@ -99,7 +101,9 @@ class Provider(ABC):
 def raise_for_status(r: httpx.Response) -> None:
     if r.status_code == 429:
         raise RateLimitError(r.text)
-    if r.status_code in (401, 403) or r.status_code >= 500:
+    if r.status_code in (401, 403):
+        raise ProviderAuthError(f"{r.status_code}: {r.text}")
+    if r.status_code >= 500:
         raise ProviderUnavailableError(f"{r.status_code}: {r.text}")
     if r.status_code >= 400:
         raise BadRequestError(r.text)

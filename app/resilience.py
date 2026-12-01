@@ -4,16 +4,24 @@ import asyncio
 import logging
 import random
 from collections.abc import Awaitable, Callable
+from functools import partial
 
-from app.config import RetryConfig
-from app.providers.base import Provider, ProviderTimeoutError, ProviderUnavailableError, RateLimitError
+from app.config import ModelRoute, RetryConfig
+from app.providers.base import (
+    Provider,
+    ProviderAuthError,
+    ProviderError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    RateLimitError,
+)
 
 log = logging.getLogger(__name__)
 
 # Temporary failures worth another try (timeouts are a ProviderUnavailableError too).
 # BadRequestError is not here: the same bad input would fail again.
 RETRYABLE = (RateLimitError, ProviderUnavailableError)
-
+FALLBACK_ON = (*RETRYABLE, ProviderAuthError)
 
 # Wait for a provider call, but give up after the provider's timeout
 async def with_timeout[T](call: Awaitable[T], provider: Provider) -> T:
@@ -46,3 +54,22 @@ async def with_retries[T](make_call: Callable[[], Awaitable[T]], provider: Provi
             )
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")  # the loop always returns or raises
+
+# Try each route in order, each with its own retries; return the result and the route that served it
+async def call_with_fallbacks[T](
+    routes: list[ModelRoute],
+    providers: dict[str, Provider],
+    cfg: RetryConfig,
+    make_call: Callable[[ModelRoute, Provider], Awaitable[T]],
+) -> tuple[T, ModelRoute]:
+    last_error: ProviderError | None = None
+    for route in routes:
+        provider = providers[route.provider]
+        try:
+            result = await with_retries(partial(make_call, route, provider), provider, cfg)
+            return result, route
+        except FALLBACK_ON as e:
+            last_error = e
+            log.warning("%s failed (%s); trying next fallback", provider.name, e)
+    assert last_error is not None  # routes always has at least the requested model
+    raise last_error  # every route failed: report the last error
