@@ -39,3 +39,14 @@ models:
     assert config.providers["mock"].type == "mock"
     assert config.models["mock"].model == "mock-model"
 
+
+def test_retry_section_is_optional(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text("providers: {}\nmodels: {}\n")
+    assert load_config(str(path)).retry.max_attempts == 3  # default
+
+
+def test_real_config_loads():
+    config = load_config("config/models.yaml")
+    assert config.retry.max_attempts >= 1
+

@@ -32,7 +32,8 @@ class MockProvider(Provider):
             latency_ms:int = 0,
             error_rate:float = 0.0,
             error: str = "rate_limit",
-            reply: str = "Hello from the mock provider"
+            reply: str = "Hello from the mock provider",
+            seed: int | None = None
             ):
 
         self.name = name
@@ -40,11 +41,12 @@ class MockProvider(Provider):
         self.error_rate = error_rate
         self.error = ERRORS[error]
         self.reply = reply
+        self.random = random.Random(seed)
 
     # Sleep like a real provider, then maybe fail
     async def _simulate(self) -> None:
         await asyncio.sleep(self.latency_ms / 1000)
-        if random.random() < self.error_rate:
+        if self.random.random() < self.error_rate:
             raise self.error(f"mock {self.name} failure")
 
     # Fake token count: 1 word = 1 token

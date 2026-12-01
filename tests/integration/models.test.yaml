@@ -1,3 +1,9 @@
+# Tiny waits between retries keep the tests fast
+retry:
+  max_attempts: 3
+  base_delay_ms: 1
+  max_delay_ms: 5
+
 # Test-only config: mock providers only, so no API keys or Ollama needed
 providers:
   mock:
@@ -10,6 +16,14 @@ providers:
   mock-slow:
     type: mock
     latency_ms: 300
+  mock-timeout:
+    type: mock
+    latency_ms: 2000
+    timeout_s: 0.2
+  mock-flaky:
+    type: mock
+    error_rate: 0.3
+    seed: 42
 
 models:
   mock:
@@ -22,4 +36,10 @@ models:
     model: mock-model
   mock-slow:
     provider: mock-slow
+    model: mock-model
+  mock-timeout:
+    provider: mock-timeout
+    model: mock-model
+  mock-flaky:
+    provider: mock-flaky
     model: mock-model

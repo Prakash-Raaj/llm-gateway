@@ -16,10 +16,10 @@ def build_providers(config: GatewayConfig) -> dict[str, Provider]:
     providers: dict[str, Provider] = {}
     for name, cfg in config.providers.items():
         if cfg.type == "ollama":
-            providers[name] = OllamaProvider(_base_url(cfg))
+            providers[name] = OllamaProvider(_base_url(cfg), cfg.timeout_s)
         elif cfg.type == "openai_compatible":
             providers[name] = OpenAICompatibleProvider(
-                name, _base_url(cfg), os.environ[cfg.api_key_env]
+                name, _base_url(cfg), os.environ[cfg.api_key_env], cfg.timeout_s
             )
         elif cfg.type == "mock":
             providers[name] = MockProvider(
@@ -28,5 +28,7 @@ def build_providers(config: GatewayConfig) -> dict[str, Provider]:
                 error_rate=cfg.error_rate,
                 error=cfg.error,
                 reply=cfg.reply,
+                seed=cfg.seed
             )
+        providers[name].timeout_s = cfg.timeout_s
     return providers

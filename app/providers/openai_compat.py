@@ -16,13 +16,13 @@ from app.providers.base import (
 # Works for any provider with an OpenAI-style API (Groq, Gemini, OpenRouter, ...)
 class OpenAICompatibleProvider(Provider):
 
-    def __init__(self, name: str, base_url: str, api_key: str):
+    def __init__(self, name: str, base_url: str, api_key: str, timeout_s: float):
         super().__init__()
         self.name = name
         self.client = httpx.AsyncClient(
             base_url= base_url,
             headers={"Authorization": f"Bearer {api_key}"},
-            timeout=60,
+            timeout=timeout_s,
         )
 
 

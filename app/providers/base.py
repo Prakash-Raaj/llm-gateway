@@ -63,6 +63,9 @@ class RateLimitError(ProviderError):
 class ProviderUnavailableError(ProviderError):
     """5xx or timeout -> try another provider."""
 
+class ProviderTimeoutError(ProviderUnavailableError):
+    """Provider took longer than its timeout -> retry or try another provider."""
+
 
 class BadRequestError(ProviderError):
     """400 (bad input) -> don't retry, return error to client."""
@@ -73,6 +76,7 @@ class BadRequestError(ProviderError):
 class Provider(ABC):
     name: str                           # e.g. "groq", "ollama"
     supports_embeddings: bool = False   # router skips providers that can't embed
+    timeout_s : float = 30.0
 
     # Send messages, wait, and get the whole answer back at once
     @abstractmethod

@@ -11,9 +11,18 @@ from app.admin import router as admin_router
 from app.auth import ApiKey
 from app.config import load_config
 from app.db import init_db
-from app.providers.base import ChatRequest, Message, ProviderError, ProviderUnavailableError, RateLimitError, Usage
+from app.providers.base import (
+    ChatRequest,
+    Message,
+    ProviderError,
+    ProviderTimeoutError,
+    ProviderUnavailableError,
+    RateLimitError,
+    Usage,
+)
 from app.providers.registry import build_providers
 from app.ratelimit import RateLimiter, rate_limit, reconcile_tokens, reserve_tokens
+from app.resilience import with_retries
 from app.schemas.openai import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -112,9 +121,14 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
     )
 
     if body.stream:
-        chunks = provider.stream(req)
+    # Start a fresh stream and wait for its first chunk (so early errors get a real status code)
+        async def open_stream():
+            chunks = provider.stream(req)
+            return await anext(chunks), chunks
+
         try:
-            first = await anext(chunks)   # wait for the first chunk so early errors get a real status code
+            # Retry only up to the first chunk: once text reaches the client, we can't start over
+            first, chunks = await with_retries(open_stream, provider, app.state.config.retry)
         except ProviderError as e:
             http_error = to_http_error(e)
             record(http_error.status_code, error=str(e))
@@ -135,7 +149,7 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
         )
 
     try:
-        res = await provider.chat(req)
+        res = await with_retries(lambda: provider.chat(req), provider, app.state.config.retry)
     except ProviderError as e:
         http_error = to_http_error(e)
         record(http_error.status_code, error=str(e))
@@ -159,6 +173,8 @@ async def chat_completions(body: ChatCompletionRequest, request: Request, api_ke
 def to_http_error(e: ProviderError) -> HTTPException:
     if isinstance(e, RateLimitError):
         return HTTPException(429, str(e))
+    if isinstance(e, ProviderTimeoutError):
+        return HTTPException(504, str(e))
     if isinstance(e, ProviderUnavailableError):
         return HTTPException(503, str(e))
     return HTTPException(400, str(e))

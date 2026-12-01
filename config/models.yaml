@@ -1,16 +1,26 @@
+# Retry failed provider calls (429, 5xx, timeouts) with exponential backoff + jitter
+retry:
+  max_attempts: 3
+  base_delay_ms: 200
+  max_delay_ms: 2000
+
+
 # Where each provider lives and how to authenticate
 providers:
   ollama:
     type: ollama
     base_url_env: OLLAMA_BASE_URL
+    timeout_s: 120
   groq:
     type: openai_compatible
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
+    timeout_s: 30
   gemini:
     type: openai_compatible
     base_url: https://generativelanguage.googleapis.com/v1beta/openai
     api_key_env: GEMINI_API_KEY
+    timeout_s: 30
   mock:
     type: mock
     latency_ms: 300

@@ -36,3 +36,17 @@ def test_unknown_error_name_fails_test():
     with pytest.raises(KeyError):
         MockProvider(error="rate_limt")
 
+async def test_same_seed_fails_in_the_same_pattern(req):
+    async def pattern(seed: int) -> list[bool]:
+        provider = MockProvider(error_rate=0.5, seed=seed)
+        results = []
+        for _ in range(20):
+            try:
+                await provider.chat(req)
+                results.append(True)
+            except RateLimitError:
+                results.append(False)
+        return results
+
+    assert await pattern(seed=7) == await pattern(seed=7)  # repeatable
+    assert await pattern(seed=7) != await pattern(seed=8)  # but still random-looking

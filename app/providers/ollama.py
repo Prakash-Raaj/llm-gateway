@@ -17,9 +17,9 @@ class OllamaProvider(Provider):
 
     name = "ollama"
 
-    def __init__(self, base_url: str):
+    def __init__(self, base_url: str, timeout_s: float):
         # One reusable HTTP client; long timeout because local models can be slow
-        self.client = httpx.AsyncClient(base_url=base_url, timeout=120)
+        self.client = httpx.AsyncClient(base_url=base_url, timeout=timeout_s)
 
     # Translate ChatRequest -> Ollama /api/chat -> ChatResponse
 

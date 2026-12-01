@@ -2,19 +2,20 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 
 class ProviderConfig(BaseModel):
     type: Literal["ollama", "openai_compatible", "mock"]
     base_url: str | None = None
     base_url_env: str | None = None   # read base URL from this env var instead
-    api_key_env: str | None = None    # name of env var holding the API key
-     # Mock-only settings (ignored by real providers)
+    api_key_env: str | None = None    
+    timeout_s : float = Field(30.0, gt=0) # give up on a call after this many seconds
     latency_ms: int = 0
     error_rate: float = 0.0
     error: str = "rate_limit"
     reply: str = "Hello from the mock provider."
+    seed: int| None = None # fix the mock's randomness so tests are repeatable
 
 class ModelRoute(BaseModel):
     provider: str   # key in `providers`
@@ -25,9 +26,16 @@ class ModelRoute(BaseModel):
     def cost(self, input_tokens: int, output_tokens: int)-> float:
         return (input_tokens * self.input_price + output_tokens * self.output_price) / 1_000_000
 
+# How the gateway retries failed provider calls
+class RetryConfig(BaseModel):
+    max_attempts: int = Field(3, ge=1)     # total tries, including the first (1 = no retries)
+    base_delay_ms: int = Field(200, ge=0)  # wait before the 1st retry (up to); doubles each time
+    max_delay_ms: int = Field(2000, ge=0)  # never wait longer than this between tries
+
 class GatewayConfig(BaseModel):
     providers: dict[str, ProviderConfig]
     models: dict[str, ModelRoute]
+    retry: RetryConfig = RetryConfig()  # optional section in models.yaml
 
     # Catch typos at startup: every model must point to a defined provider
     @model_validator(mode="after")

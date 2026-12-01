@@ -1,9 +1,12 @@
 import asyncio
 import json
+import time
 
 import pytest
 
+from app.config import RetryConfig
 from app.main import app
+from app.providers.base import BadRequestError, ProviderUnavailableError, RateLimitError
 
 URL = "/v1/chat/completions"
 BODY = {"model": "mock", "messages": [{"role": "user", "content": "Say hello"}]}
@@ -202,3 +205,102 @@ async def test_request_bigger_than_the_whole_limit_gets_400(client, admin_header
     res = await client.post(URL, json={**BODY, "max_tokens": 1000}, headers=auth(key))
     assert res.status_code == 400
     assert "lower max_tokens" in res.json()["detail"]
+
+
+# --- Timeouts ---
+
+async def test_slow_provider_times_out_with_504(client, api_key):
+    # mock-timeout takes 2 s but its timeout is 0.2 s; 3 attempts x 0.2 s, then 504
+    start = time.perf_counter()
+    res = await client.post(URL, json={**BODY, "model": "mock-timeout"}, headers=auth(api_key["key"]))
+
+    assert res.status_code == 504
+    assert "timed out" in res.json()["detail"]
+    assert time.perf_counter() - start < 1.5  # gave up early, didn't wait 3 x 2 s
+
+async def test_slow_stream_times_out_with_504(client, api_key):
+    body = {**BODY, "model": "mock-timeout", "stream": True}
+    res = await client.post(URL, json=body, headers=auth(api_key["key"]))
+    assert res.status_code == 504
+# --- Retries ---
+
+async def test_temporary_failure_is_retried(client, api_key, monkeypatch):
+    # Make the mock fail once, then behave normally
+    provider = app.state.providers["mock"]
+    real_chat = provider.chat
+    calls = 0
+
+    async def flaky_chat(req):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RateLimitError("busy")
+        return await real_chat(req)
+
+    monkeypatch.setattr(provider, "chat", flaky_chat)
+
+    res = await client.post(URL, json=BODY, headers=auth(api_key["key"]))
+    assert res.status_code == 200  # the client never sees the first failure
+    assert calls == 2
+
+    [row] = await wait_for_usage()
+    assert row["status_code"] == 200
+
+
+async def test_stream_failing_before_first_chunk_is_retried(client, api_key, monkeypatch):
+    provider = app.state.providers["mock"]
+    real_stream = provider.stream
+    calls = 0
+
+    async def broken_stream():
+        raise ProviderUnavailableError("down")
+        yield  # never reached; makes this an async generator like a real stream
+
+    def flaky_stream(req):
+        nonlocal calls
+        calls += 1
+        return broken_stream() if calls == 1 else real_stream(req)
+
+    monkeypatch.setattr(provider, "stream", flaky_stream)
+
+    res = await client.post(URL, json={**BODY, "stream": True}, headers=auth(api_key["key"]))
+    assert res.status_code == 200
+    assert res.text.rstrip().endswith("data: [DONE]")  # a complete stream from the 2nd attempt
+    assert calls == 2
+
+
+async def test_bad_request_is_not_retried(client, api_key, monkeypatch):
+    provider = app.state.providers["mock"]
+    calls = 0
+
+    async def bad_chat(req):
+        nonlocal calls
+        calls += 1
+        raise BadRequestError("invalid input")
+
+    monkeypatch.setattr(provider, "chat", bad_chat)
+
+    res = await client.post(URL, json=BODY, headers=auth(api_key["key"]))
+    assert res.status_code == 400
+    assert calls == 1
+
+# --- Done when: a mock with 30% errors still yields successful responses ---
+
+async def count_successes(client, admin_headers, n: int = 100) -> int:
+    # High RPM so our own rate limiter doesn't block the 100 requests
+    key = await create_key(client, admin_headers, rpm_limit=1000)
+    body = {**BODY, "model": "mock-flaky"}  # fails 30% of calls (seeded, so repeatable)
+    codes = [(await client.post(URL, json=body, headers=auth(key))).status_code for _ in range(n)]
+    return codes.count(200)
+
+
+async def test_flaky_provider_without_retries_fails_often(client, admin_headers, monkeypatch):
+    monkeypatch.setattr(app.state.config, "retry", RetryConfig(max_attempts=1))
+    successes = await count_successes(client, admin_headers)
+    assert 55 <= successes <= 85  # about 70% when every failure reaches the client
+
+
+async def test_flaky_provider_with_retries_almost_always_succeeds(client, admin_headers):
+    # 3 attempts: a request only fails if all 3 fail, 0.3^3 = 2.7%, so ~97% succeed
+    successes = await count_successes(client, admin_headers)
+    assert successes >= 95
