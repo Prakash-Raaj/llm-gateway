@@ -1,0 +1,85 @@
+# Progress Log
+
+A running log of what I've built in this LLM gateway, the decisions behind it, and the results I measured. Newest phase at the bottom; I add to it as I go.
+
+## Highlights (results I measured)
+
+- **Chaos test:** with the primary provider hanging for 2 s under 10 concurrent clients, the gateway kept **100% success** (351/351 requests during the outage). Thanks to the circuit breaker, p50 latency during the outage stayed at **35 ms** (vs 654 ms without it), and the dead provider received **63% fewer calls** (37 vs 100).
+- **Retries:** against a mock provider failing 30% of calls, success went from **64/100 without retries to 96/100** with 3 attempts (exponential backoff + full jitter). Math: a request only fails if all 3 attempts fail, 0.3³ = 2.7%.
+- **Fallbacks:** with Groq's API key disabled, requests for `groq-gpt-oss` were **transparently served by Gemini** (200 OK, `X-Gateway-Provider: gemini`, logged with `fallback = true` and Gemini's prices).
+- **Rate limiting:** a burst of 20 simultaneous requests on a 5 RPM key gave **exactly 5 × 200 and 15 × 429** with `Retry-After: 12s`, proving the Lua token bucket is race-free.
+- **Timeouts:** a provider that hangs for 2 s is cut off and answered with **504 in under 1 s** (0.2 s timeout × 3 attempts).
+- **Quality:** 105 tests (unit + integration with real Postgres and Redis via testcontainers), ruff linting, and GitHub Actions CI on every push.
+
+---
+
+## Phase 1: Foundation
+
+### 2026-11-11: Project setup
+- Docker Compose with **FastAPI**, **Postgres + pgvector**, and **Redis**; `GET /health` checks both.
+- `.env` for secrets (gitignored), `.env.example` committed.
+
+### 2026-11-12: Architecture and provider interface
+- Architecture diagram in the README: client → gateway → auth → rate limit → cache → router → providers, with Postgres for logs and Redis for state.
+- `Provider` abstract base class (`chat`, `stream`, `embed`), so every LLM provider plugs in the same way.
+
+### 2026-11-16: OpenAI-compatible endpoint
+- `POST /v1/chat/completions` in OpenAI's request/response format (Pydantic schemas).
+- Ollama adapter (local models). The official OpenAI Python SDK works against the gateway's `base_url`.
+
+---
+
+## Phase 2: Providers and core API
+
+### 2026-11-17: More providers and routing
+- Groq and Gemini through one `OpenAICompatibleProvider` adapter.
+- `config/models.yaml` maps the model name a client sends to a provider and that provider's real model ID.
+
+### 2026-11-18: Streaming
+- `stream=true` via Server-Sent Events for all providers, normalized to OpenAI's `delta` chunk format, ending with `[DONE]`.
+
+### 2026-11-23: Auth and usage logging
+- Gateway API keys stored **hashed** (SHA-256) in Postgres; `Authorization: Bearer` auth; admin endpoints to create, list and revoke keys. Missing or invalid key → 401.
+- Every request logged to `usage_logs`: key, model, provider, tokens, latency, status, cost (price table in config). Written **asynchronously** through a queue, so logging adds no latency. Streamed requests are logged too.
+
+### 2026-11-24 to 11-25: Testing and CI
+- Configurable **mock provider** (latency, error rate, error type) for tests without API keys.
+- **pytest** unit tests and **integration tests** against a real Postgres (testcontainers), the app called in-process via `httpx.ASGITransport`.
+- **ruff** linting and **GitHub Actions** CI on every push; green CI badge in the README.
+
+---
+
+## Phase 3: Reliability
+
+### 2026-11-27: Requests-per-minute rate limiting
+- **Token bucket per API key in Redis**, implemented as an **atomic Lua script** (no race conditions between concurrent requests or gateway instances).
+- Per-key `rpm_limit` in Postgres, settable by the admin. Over the limit → 429 with `Retry-After`.
+- Fails open: if Redis is down, requests are served rather than blocked.
+- Burst script (`scripts/burst_test.py`) proves the limit against the running gateway.
+
+### 2026-11-27: Rate-limit headers
+- `X-RateLimit-Limit/Remaining/Reset-Requests` on **every** response (added by middleware, so streaming responses get them too).
+
+### 2026-11-28: Tokens-per-minute limit
+- Per-key `tpm_limit`. Before calling a provider, the gateway **estimates** the request's tokens (~4 chars per token + `max_tokens`) and **reserves** them; after the response it **reconciles** with the real usage (refund or extra charge, which can go into debt).
+- Requests that could never fit the limit get 400 (not 429), so clients don't retry forever.
+- `X-RateLimit-*-Tokens` headers. Failed and streamed requests are reconciled too.
+
+### 2026-11-30: Timeouts and retries
+- **Per-provider timeouts** from config (Ollama 120 s, Groq/Gemini 30 s); a timeout returns **504**.
+- **Retries** on 429, 5xx and timeouts with **exponential backoff + full jitter**; `max_attempts` in config. Bad requests (400) are never retried. Streams are retried only before the first chunk.
+
+### 2026-12-01: Fallbacks
+- **Fallback list per model** in `models.yaml` (e.g. `groq-gpt-oss` → `gemini-flash` → `llama3.2`), validated at startup.
+- Bad provider keys (401/403) are **not retried but do fall back**; bad requests never fall back.
+- `usage_logs` records the provider that **actually served** the request, priced at **its** rates, with a `fallback` flag; clients see `X-Gateway-Provider`.
+
+### 2026-12-02: Circuit breaker and chaos test
+- **Circuit breaker per provider** (closed → open → half-open) with state in Redis, as an atomic Lua script. Opens after 5 consecutive failed requests, skips the provider for 30 s, then lets **one** trial request through.
+- **Chaos test** (`tests/integration/test_chaos.py`): 10 clients for 4 s, primary provider hangs from 1 s to 3 s; measured with and without the breaker. Result in the highlights above.
+
+---
+
+## Open items
+- Remove the hard-coded gateway key from `scripts/test_openai_sdk.py` and read it from `.env` instead.
+- Consider logging retry attempts per request (`attempts` column in `usage_logs`).
