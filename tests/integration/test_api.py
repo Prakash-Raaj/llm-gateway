@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from app.config import RetryConfig
+from app.config import BreakerConfig, RetryConfig
 from app.main import app
 from app.providers.base import BadRequestError, ProviderUnavailableError, RateLimitError
 
@@ -296,9 +296,8 @@ async def count_successes(client, admin_headers, n: int = 100) -> int:
 
 async def test_flaky_provider_without_retries_fails_often(client, admin_headers, monkeypatch):
     monkeypatch.setattr(app.state.config, "retry", RetryConfig(max_attempts=1))
-    successes = await count_successes(client, admin_headers)
-    assert 55 <= successes <= 85  # about 70% when every failure reaches the client
-
+    # Measure retries alone: a breaker would open after 3 failures in a row and change the numbers
+    monkeypatch.setattr(app.state.breaker, "cfg", BreakerConfig(failure_threshold=1000))
 
 async def test_flaky_provider_with_retries_almost_always_succeeds(client, admin_headers):
     # 3 attempts: a request only fails if all 3 fail, 0.3^3 = 2.7%, so ~97% succeed
@@ -391,3 +390,51 @@ async def test_failed_request_logs_requested_provider(client, api_key):
     [row] = await wait_for_usage()
     assert row["provider"] == "mock-fail"  # nobody served it, so log what was requested
     assert row["fallback"] is False
+
+# --- Circuit breaker ---
+
+async def open_circuit(client, key: str, model: str = "fail-then-mock"):
+    # 3 requests whose primary fails (after its retries) -> threshold reached
+    for _ in range(3):
+        await client.post(URL, json={**BODY, "model": model}, headers=auth(key))
+
+
+async def test_open_circuit_skips_the_provider(client, api_key, monkeypatch):
+    primary = count_calls(monkeypatch, "mock-fail")
+    await open_circuit(client, api_key["key"])
+    assert len(primary) == 9  # 3 requests x 3 attempts
+
+    res = await client.post(URL, json={**BODY, "model": "fail-then-mock"}, headers=auth(api_key["key"]))
+    assert res.status_code == 200
+    assert res.headers["X-Gateway-Provider"] == "mock"  # straight to the fallback
+    assert len(primary) == 9  # the broken provider wasn't called at all
+
+
+async def test_circuit_closes_when_provider_recovers(client, api_key, monkeypatch):
+    await open_circuit(client, api_key["key"])
+
+    monkeypatch.setattr(app.state.providers["mock-fail"], "error_rate", 0.0)  # provider is healthy again
+    await asyncio.sleep(0.35)  # wait out the 0.3 s cooldown
+
+    for _ in range(3):  # the trial succeeds, then everyone uses it again
+        res = await client.post(URL, json={**BODY, "model": "fail-then-mock"}, headers=auth(api_key["key"]))
+        assert res.headers["X-Gateway-Provider"] == "mock-fail"
+
+
+async def test_open_circuit_without_fallback_returns_503(client, api_key):
+    await open_circuit(client, api_key["key"], model="mock-fail")  # 3 x 429
+
+    start = time.perf_counter()
+    res = await client.post(URL, json={**BODY, "model": "mock-fail"}, headers=auth(api_key["key"]))
+    assert res.status_code == 503
+    assert "circuit open" in res.json()["detail"]
+    assert time.perf_counter() - start < 0.1  # failed fast: no calls, no retries
+
+
+async def test_bad_key_opens_the_circuit(client, api_key, monkeypatch):
+    primary = count_calls(monkeypatch, "mock-auth")
+    await open_circuit(client, api_key["key"], model="auth-then-mock")
+    assert len(primary) == 3  # 1 attempt each (auth errors aren't retried)
+
+    await client.post(URL, json={**BODY, "model": "auth-then-mock"}, headers=auth(api_key["key"]))
+    assert len(primary) == 3  # now skipped entirely

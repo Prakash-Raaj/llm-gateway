@@ -33,10 +33,15 @@ class RetryConfig(BaseModel):
     base_delay_ms: int = Field(200, ge=0)  # wait before the 1st retry (up to); doubles each time
     max_delay_ms: int = Field(2000, ge=0)  # never wait longer than this between tries
 
+class BreakerConfig(BaseModel):
+    failure_threshold: int = Field(5, ge=1)    # consecutive failures that open circuit
+    cooldown_s: float = Field(30.0, gt=0) 
+
 class GatewayConfig(BaseModel):
     providers: dict[str, ProviderConfig]
     models: dict[str, ModelRoute]
     retry: RetryConfig = RetryConfig()  # optional section in models.yaml
+    circuit_breaker: BreakerConfig = BreakerConfig()
 
     # Catch typos at startup: every model must point to a defined provider
     @model_validator(mode="after")

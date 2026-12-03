@@ -88,3 +88,7 @@ def test_duplicate_fallback_is_rejected():
             "b": {"provider": "p", "model": "m"},
         })
 
+def test_breaker_section_is_optional(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text("providers: {}\nmodels: {}\n")
+    assert load_config(str(path)).circuit_breaker.failure_threshold == 5  # default

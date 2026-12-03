@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from app.admin import router as admin_router
 from app.auth import ApiKey
+from app.breaker import CircuitBreaker
 from app.config import ModelRoute, load_config
 from app.db import init_db
 from app.providers.base import (
@@ -49,6 +50,7 @@ async def lifespan(app:FastAPI):
     app.state.limiter = RateLimiter(app.state.redis)
     app.state.config = load_config(os.environ.get("CONFIG_PATH", "config/models.yaml"))
     app.state.providers = build_providers(app.state.config)
+    app.state.breaker = CircuitBreaker(app.state.redis, app.state.config.circuit_breaker)
     yield
     # Close connections on shutdown
     await app.state.usage.stop()
@@ -142,7 +144,9 @@ async def chat_completions(body: ChatCompletionRequest,
         try:
             # Retry only up to the first chunk: once text reaches the client, we can't start over
             (first, chunks), served = await call_with_fallbacks(routes, 
-                                    app.state.providers, app.state.config.retry, open_stream)
+                                    app.state.providers, 
+                                    app.state.config.retry, open_stream,
+                                    breaker=app.state.breaker)
         except ProviderError as e:
             http_error = to_http_error(e)
             record(http_error.status_code, error=str(e))
@@ -167,7 +171,11 @@ async def chat_completions(body: ChatCompletionRequest,
         # res, served = await ca(lambda: provider.chat(req), provider, app.state.config.retry)
 
         res, served = await call_with_fallbacks(
-            routes, app.state.providers, app.state.config.retry, lambda r, p: p.chat(request_for(r))
+            routes, 
+            app.state.providers, 
+            app.state.config.retry, 
+            lambda r, p: p.chat(request_for(r)),
+            breaker=app.state.breaker
         )
     except ProviderError as e:
         http_error = to_http_error(e)

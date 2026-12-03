@@ -3,7 +3,10 @@ retry:
   max_attempts: 3
   base_delay_ms: 200
   max_delay_ms: 2000
-
+# Stop calling a provider after repeated failures; try it again after a cooldown
+circuit_breaker:
+  failure_threshold: 5
+  cooldown_s: 30
 
 # Where each provider lives and how to authenticate
 providers:

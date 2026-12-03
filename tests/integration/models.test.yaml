@@ -4,6 +4,11 @@ retry:
   base_delay_ms: 1
   max_delay_ms: 5
 
+# Opens after 3 failed requests; short cooldown so tests can wait it out
+circuit_breaker:
+  failure_threshold: 3
+  cooldown_s: 0.3
+
 # Test-only config: mock providers only, so no API keys or Ollama needed
 providers:
   mock:
@@ -28,7 +33,14 @@ providers:
     type: mock
     error_rate: 1.0
     error: auth
-
+    # Chaos test: a fast primary that the test "kills" mid-traffic, and a backup
+  chaos-primary:
+    type: mock
+    latency_ms: 20
+    timeout_s: 0.2
+  chaos-backup:
+    type: mock
+    latency_ms: 20
 models:
   mock:
     provider: mock
@@ -64,3 +76,10 @@ models:
     provider: mock-fail
     model: mock-model
     fallbacks: [mock-auth]
+  chaos:
+    provider: chaos-primary
+    model: mock-model
+    fallbacks: [chaos-backup]
+  chaos-backup:
+    provider: chaos-backup
+    model: mock-model

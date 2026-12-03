@@ -6,8 +6,10 @@ import random
 from collections.abc import Awaitable, Callable
 from functools import partial
 
+from app.breaker import CircuitBreaker
 from app.config import ModelRoute, RetryConfig
 from app.providers.base import (
+    BadRequestError,
     Provider,
     ProviderAuthError,
     ProviderError,
@@ -55,21 +57,34 @@ async def with_retries[T](make_call: Callable[[], Awaitable[T]], provider: Provi
             await asyncio.sleep(delay)
     raise AssertionError("unreachable")  # the loop always returns or raises
 
-# Try each route in order, each with its own retries; return the result and the route that served it
+# Try each route in order, each with its own retries; return the result and the route that served it.
+# Providers whose circuit is open are skipped without being called.
 async def call_with_fallbacks[T](
     routes: list[ModelRoute],
     providers: dict[str, Provider],
     cfg: RetryConfig,
     make_call: Callable[[ModelRoute, Provider], Awaitable[T]],
+    *,
+    breaker: CircuitBreaker,
 ) -> tuple[T, ModelRoute]:
     last_error: ProviderError | None = None
     for route in routes:
         provider = providers[route.provider]
+        if not await breaker.allow(route.provider):
+            last_error = ProviderUnavailableError(f"{route.provider} circuit open (failing recently)")
+            log.info("%s circuit open; skipping to next fallback", route.provider)
+            continue
         try:
             result = await with_retries(partial(make_call, route, provider), provider, cfg)
-            return result, route
         except FALLBACK_ON as e:
+            await breaker.record_failure(route.provider)
             last_error = e
             log.warning("%s failed (%s); trying next fallback", provider.name, e)
+            continue
+        except BadRequestError:
+            await breaker.record_success(route.provider)  # it answered; the input was the problem
+            raise
+        await breaker.record_success(route.provider)
+        return result, route
     assert last_error is not None  # routes always has at least the requested model
-    raise last_error  # every route failed: report the last error
+    raise last_error  # every route failed or was skipped: report the last error
