@@ -31,6 +31,9 @@ CREATE TABLE IF NOT EXISTS usage_logs (
 -- Added in Phase 3: true when a fallback (not the requested model) served the request
 ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS fallback BOOLEAN NOT NULL DEFAULT false;
 
+-- Added in Phase 4: true when the answer came from the response cache (no provider call)
+ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS cache_hit BOOLEAN NOT NULL DEFAULT false;
+
 -- Fast lookups like "usage for key X this month"
 CREATE INDEX IF NOT EXISTS usage_logs_key_time ON usage_logs (api_key_id, created_at);
 """

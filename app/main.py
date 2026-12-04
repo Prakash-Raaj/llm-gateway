@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from app.admin import router as admin_router
 from app.auth import ApiKey
 from app.breaker import CircuitBreaker
+from app.cache import ResponseCache, cache_key, is_cacheable
 from app.config import ModelRoute, load_config
 from app.db import init_db
 from app.providers.base import (
@@ -51,6 +52,7 @@ async def lifespan(app:FastAPI):
     app.state.config = load_config(os.environ.get("CONFIG_PATH", "config/models.yaml"))
     app.state.providers = build_providers(app.state.config)
     app.state.breaker = CircuitBreaker(app.state.redis, app.state.config.circuit_breaker)
+    app.state.cache = ResponseCache(app.state.redis, app.state.config.cache)
     yield
     # Close connections on shutdown
     await app.state.usage.stop()
@@ -93,7 +95,8 @@ async def chat_completions(body: ChatCompletionRequest,
     # Queue one usage row (instant; written to postgres in the background)
     def record(status: int, usage: Usage|None = None, 
                error: str | None = None, 
-               served: ModelRoute | None = None)-> None:
+               served: ModelRoute | None = None,
+               cache_hit:bool=False)-> None:
         usage = usage or Usage()
         used = served or route  # who answered; if nobody did, the requested route
         app.state.usage.log(UsageRecord(
@@ -106,9 +109,10 @@ async def chat_completions(body: ChatCompletionRequest,
             prompt_tokens=usage.input_tokens,
             completion_tokens=usage.output_tokens,
             latency_ms=int((time.perf_counter()-start) * 1000),
-            cost_usd=used.cost(usage.input_tokens, usage.output_tokens) if used else 0.0,  # served model's prices
+            cost_usd=used.cost(usage.input_tokens, usage.output_tokens) if used and not cache_hit else 0.0,
             error=error,
-            fallback=served is not None and served is not route
+            fallback=served is not None and served is not route,
+            cache_hit=cache_hit
         ))
 
     if route is None:
@@ -116,6 +120,15 @@ async def chat_completions(body: ChatCompletionRequest,
         raise HTTPException(404, f"Unknown model '{body.model}'")
     # provider = app.state.providers[route.provider]
     routes = app.state.config.chain(body.model)
+    # cache check comes before the TPM reservation: a hit uses no provider tokens
+    opt_in = request.headers.get("X-Gateway-Cache") == "force"
+    key = cache_key(body) if is_cacheable(body, opt_in) else None
+    if key and (cached := await app.state.cache.get(key)):
+        record(200, Usage(input_tokens=cached.usage.prompt_tokens,
+                          output_tokens=cached.usage.completion_tokens), cache_hit=True)
+        response.headers["X-Cache"] = "HIT"
+        return cached
+
 
     reserved = await reserve_tokens(request, api_key, estimate_request_tokens(body))
 
@@ -164,7 +177,8 @@ async def chat_completions(body: ChatCompletionRequest,
         return StreamingResponse(
             openai_sse(first, chunks, served.model, include_usage, on_finish),
             media_type="text/event-stream",
-            headers={"X-Gateway-Provider": served.provider}
+            headers={"X-Gateway-Provider": served.provider,
+                     "X-Cache": "BYPASS"}
         )
 
     try:
@@ -185,8 +199,9 @@ async def chat_completions(body: ChatCompletionRequest,
 
     record(200, res.usage, served=served)
     response.headers["X-Gateway-Provider"] = served.provider
+    response.headers["X-Cache"] = "MISS" if key else "BYPASS"
     await settle(res.usage)
-    return ChatCompletionResponse(
+    result = ChatCompletionResponse(
         model=res.model,
         choices=[Choice(message=ChatMessage(role="assistant", content=res.content))],
         usage=CompletionUsage(
@@ -195,6 +210,10 @@ async def chat_completions(body: ChatCompletionRequest,
             total_tokens=res.usage.input_tokens + res.usage.output_tokens,
         )
     )
+    # Only the requested model's own answers are cached, not a fallback's
+    if key and served is route:
+        await app.state.cache.set(key, result)
+    return result
 
 
 # Map our provider errors to HTTP errors

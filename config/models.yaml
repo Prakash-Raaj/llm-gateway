@@ -7,6 +7,10 @@ retry:
 circuit_breaker:
   failure_threshold: 5
   cooldown_s: 30
+# Answer repeated temperature-0 requests from Redis instead of calling the provider
+cache:
+  enabled: true
+  ttl_s: 3600
 
 # Where each provider lives and how to authenticate
 providers:

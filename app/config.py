@@ -37,11 +37,18 @@ class BreakerConfig(BaseModel):
     failure_threshold: int = Field(5, ge=1)    # consecutive failures that open circuit
     cooldown_s: float = Field(30.0, gt=0) 
 
+# Response cache for repeated deterministic requests
+class CacheConfig(BaseModel):
+    enabled: bool = True
+    ttl_s: int = Field(3600, gt=0)  # how long a cached answer stays valid
+
+
 class GatewayConfig(BaseModel):
     providers: dict[str, ProviderConfig]
     models: dict[str, ModelRoute]
     retry: RetryConfig = RetryConfig()  # optional section in models.yaml
     circuit_breaker: BreakerConfig = BreakerConfig()
+    cache: CacheConfig = CacheConfig()
 
     # Catch typos at startup: every model must point to a defined provider
     @model_validator(mode="after")
