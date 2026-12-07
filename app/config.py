@@ -41,7 +41,13 @@ class BreakerConfig(BaseModel):
 class CacheConfig(BaseModel):
     enabled: bool = True
     ttl_s: int = Field(3600, gt=0)  # how long a cached answer stays valid
+    semantic_threshold: float = Field(0.9, gt=0, le=1) #min cosine similarity to resuse an answer
+    semantic_timeout_s: float = Field(1.0, gt=0) #slower lookups count as a miss
 
+class EmbeddingConfig(BaseModel):
+    provider: str
+    model: str
+    dimensions: int = Field(768, gt=0, le=2000)
 
 class GatewayConfig(BaseModel):
     providers: dict[str, ProviderConfig]
@@ -49,6 +55,7 @@ class GatewayConfig(BaseModel):
     retry: RetryConfig = RetryConfig()  # optional section in models.yaml
     circuit_breaker: BreakerConfig = BreakerConfig()
     cache: CacheConfig = CacheConfig()
+    embeddings: EmbeddingConfig | None = None
 
     # Catch typos at startup: every model must point to a defined provider
     @model_validator(mode="after")
@@ -56,6 +63,12 @@ class GatewayConfig(BaseModel):
         for name, route in self.models.items():
             if route.provider not in self.providers:
                 raise ValueError(f"model '{name}' uses unknown provider '{route.provider}'")
+        return self
+
+    @model_validator(mode="after")
+    def check_embedding_provider(self):
+        if self.embeddings and self.embeddings.provider not in self.providers:
+            raise ValueError(f"embeddings use unknown provider '{self.embeddings.provider}'")
         return self
 
     @model_validator(mode="after")

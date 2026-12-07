@@ -5,6 +5,7 @@ import httpx
 from app.providers.base import (
     ChatRequest,
     ChatResponse,
+    EmbedResponse,
     Provider,
     ProviderUnavailableError,
     StreamChunk,
@@ -16,6 +17,7 @@ from app.providers.base import (
 class OllamaProvider(Provider):
 
     name = "ollama"
+    supports_embeddings = True
 
     def __init__(self, base_url: str, timeout_s: float):
         # One reusable HTTP client; long timeout because local models can be slow
@@ -81,5 +83,22 @@ class OllamaProvider(Provider):
         except httpx.RequestError as e:
             raise ProviderUnavailableError(f"Ollama unreachable: {e}") from e
 
+    # Texts -> vectors via Ollama /api/embed (one request for the whole batch); keep_alive -1 = never unload
+    async def embed(self, texts: list[str], model : str)-> EmbedResponse:
+        try:
+            r = await self.client.post("/api/embed", json={"model": model, "input": texts, "keep_alive": -1})
+        except httpx.RequestError as e:
+            raise ProviderUnavailableError(f"ollama unreachable {e}") from e
+
+        raise_for_status(r)
+
+        data = r.json()
+        return EmbedResponse(
+            embeddings=data["embeddings"],
+            model=data["model"],
+            usage=Usage(input_tokens=data.get("prompt_eval_count", 0))
+        )
+
+    
     async def aclose(self):
         await self.client.aclose()

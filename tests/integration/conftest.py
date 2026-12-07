@@ -30,7 +30,7 @@ async def client(postgres_url, redis_url, monkeypatch):
 
     async with app.router.lifespan_context(app):
         # Empty tables so every test starts clean
-        await app.state.db.execute("TRUNCATE usage_logs, api_keys RESTART IDENTITY")
+        await app.state.db.execute("TRUNCATE usage_logs, api_keys, semantic_cache RESTART IDENTITY")
         await app.state.redis.flushdb() # no leftover rate-limit buckets
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:

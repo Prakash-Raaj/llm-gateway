@@ -1,4 +1,4 @@
-from app.cache import cache_key, is_cacheable
+from app.cache import cache_key, is_cacheable, semantic_parts
 from app.schemas.openai import ChatCompletionRequest
 
 
@@ -58,3 +58,32 @@ def test_opt_in_allows_random_temperature():
 def test_streams_are_never_cached():
     assert not is_cacheable(req(temperature=0, stream=True))
     assert not is_cacheable(req(stream=True), opt_in=True)
+
+
+# --- semantic_parts ---
+
+def chat(*messages: tuple[str, str], **params) -> ChatCompletionRequest:
+    return ChatCompletionRequest(model="mock", messages=[{"role": r, "content": c} for r, c in messages], **params)
+
+
+def test_question_is_last_user_message_stripped():
+    _, question = semantic_parts(chat(("system", "Be brief."), ("user", "  What is Redis?\n")))
+    assert question == "What is Redis?"
+
+
+def test_same_context_for_different_questions():
+    a, _ = semantic_parts(chat(("system", "Be brief."), ("user", "What is Redis?"), temperature=0))
+    b, _ = semantic_parts(chat(("system", "Be brief."), ("user", "Explain Redis"), temperature=0))
+    assert a == b
+
+
+def test_system_prompt_history_and_params_change_context():
+    base, _ = semantic_parts(chat(("system", "Be brief."), ("user", "What is Redis?"), temperature=0))
+    assert semantic_parts(chat(("system", "Answer in French."), ("user", "What is Redis?"), temperature=0))[0] != base
+    assert semantic_parts(chat(("user", "What is Redis?"), temperature=0))[0] != base
+    assert semantic_parts(chat(("system", "Be brief."), ("user", "What is Redis?"), temperature=0,
+                               max_tokens=5))[0] != base
+
+
+def test_last_message_not_from_user_is_not_semantically_cacheable():
+    assert semantic_parts(chat(("user", "Hi"), ("assistant", "Hello!"))) is None

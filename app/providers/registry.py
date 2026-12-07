@@ -14,6 +14,7 @@ def _base_url(cfg: ProviderConfig) -> str:
 
 def build_providers(config: GatewayConfig) -> dict[str, Provider]:
     providers: dict[str, Provider] = {}
+    embed_dim = config.embeddings.dimensions if config.embeddings else 768
     for name, cfg in config.providers.items():
         if cfg.type == "ollama":
             providers[name] = OllamaProvider(_base_url(cfg), cfg.timeout_s)
@@ -28,7 +29,11 @@ def build_providers(config: GatewayConfig) -> dict[str, Provider]:
                 error_rate=cfg.error_rate,
                 error=cfg.error,
                 reply=cfg.reply,
-                seed=cfg.seed
+                seed=cfg.seed,
+                embed_dim=embed_dim
             )
         providers[name].timeout_s = cfg.timeout_s
+    # Fail at startup, not on the first request, if the embedding provider can't embed
+    if config.embeddings and not providers[config.embeddings.provider].supports_embeddings:
+        raise ValueError(f"provider '{config.embeddings.provider}' does not support embeddings")
     return providers

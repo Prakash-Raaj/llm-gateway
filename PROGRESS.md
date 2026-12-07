@@ -10,6 +10,7 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 - **Rate limiting:** a burst of 20 simultaneous requests on a 5 RPM key gave **exactly 5 × 200 and 15 × 429** with `Retry-After: 12s`, proving the Lua token bucket is race-free.
 - **Timeouts:** a provider that hangs for 2 s is cut off and answered with **504 in under 1 s** (0.2 s timeout × 3 attempts).
 - **Quality:** 105 tests (unit + integration with real Postgres and Redis via testcontainers), ruff linting, and GitHub Actions CI on every push.
+- **Semantic cache:** paraphrased prompts ("Which city is France's capital?" after "What is the capital of France?") are answered from pgvector at 0.972 similarity in **20–50 ms instead of ~0.5–1.3 s** from llama3.2, with exact repeats served from Redis in ~4 ms.
 
 ---
 
@@ -83,3 +84,26 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 ## Open items
 - Remove the hard-coded gateway key from `scripts/test_openai_sdk.py` and read it from `.env` instead.
 - Consider logging retry attempts per request (`attempts` column in `usage_logs`).
+
+
+## Phase 4: Caching
+
+### 2026-12-03: Redis response cache
+- Identical **temperature-0** requests (or `X-Gateway-Cache: force`) are answered from Redis; key = SHA-256 of model + normalized messages + params.
+- `X-Cache: HIT/MISS` header; hits are logged with `cache_hit = true` and cost $0. Fails open if Redis is down.
+
+### 2026-12-06: Embeddings + pgvector
+- `embed()` on the Ollama provider (`/api/embed`, batched) with **nomic-embed-text** (768 dimensions); the mock provider makes deterministic fake vectors (hashed words) so tests need no model.
+- `embeddings:` section in `models.yaml`, checked at startup: unknown provider, a provider that can't embed, or more than 2000 dimensions (HNSW's limit) stops the gateway.
+- `semantic_cache` table (`vector(768)`, model, prompt, response JSONB, created_at) with an **HNSW index** (`vector_cosine_ops`); startup fails if the column size differs from the config.
+- `SemanticStore.insert()` / `nearest()`: k nearest prompts by cosine distance, filtered by model.
+- Demo (`scripts/semantic_demo.py`, real Ollama): paraphrases score **0.97** similarity, a related but different question **0.72**, unrelated text **≤ 0.39**; embed + search takes **~15 ms**.
+
+
+### 2026-12-07: Semantic cache in the request path
+- Lookup chain, cheapest first: **exact cache (Redis) → semantic cache (pgvector, cosine ≥ threshold) → provider**; `X-Cache: HIT / SEMANTIC_HIT / MISS` plus `X-Cache-Similarity`.
+- Each request is split into a **context** (system prompt, history, temperature, max_tokens: hashed, must match exactly) and a **question** (last user message: embedded, matched by meaning), so an answer is never reused across different system prompts.
+- Threshold 0.9 by default (from measured similarities), **overridable per API key** via the admin API; a semantic hit is also copied to Redis.
+- Fails open: embedding errors or lookups slower than `semantic_timeout_s` (1 s) count as a miss. HNSW **iterative index scans** so model/context filters don't starve the search.
+- Found on real hardware: Ollama unloads idle models after 5 min, and a cold load (5.6 s) made every lookup time out. Fixed with `keep_alive: -1` for embeddings and a warm-up at startup.
+- Demo (`scripts/semantic_cache_demo.py`, llama3.2): paraphrases served from the semantic cache at similarity **0.972** in **20–50 ms vs 460–1290 ms** from the model; a related but different question correctly missed.

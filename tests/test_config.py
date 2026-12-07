@@ -92,3 +92,36 @@ def test_breaker_section_is_optional(tmp_path):
     path = tmp_path / "models.yaml"
     path.write_text("providers: {}\nmodels: {}\n")
     assert load_config(str(path)).circuit_breaker.failure_threshold == 5  # default
+
+# --- Embeddings ---
+
+def test_embeddings_section_is_optional(tmp_path):
+    path = tmp_path / "models.yaml"
+    path.write_text("providers: {}\nmodels: {}\n")
+    assert load_config(str(path)).embeddings is None
+
+
+def test_embeddings_unknown_provider_is_rejected():
+    with pytest.raises(ValidationError, match="embeddings use unknown provider"):
+        GatewayConfig(providers={}, models={}, embeddings={"provider": "missing", "model": "m"})
+
+
+@pytest.mark.parametrize("dims", [0, 2001])
+def test_embeddings_dimensions_out_of_range_are_rejected(dims):
+    with pytest.raises(ValidationError):
+        GatewayConfig(
+            providers={"p": {"type": "mock"}}, models={},
+            embeddings={"provider": "p", "model": "m", "dimensions": dims},
+        )
+
+
+def test_real_config_embeds_with_nomic():
+    emb = load_config("config/models.yaml").embeddings
+    assert (emb.provider, emb.model, emb.dimensions) == ("ollama", "nomic-embed-text", 768)
+
+
+def test_semantic_threshold_defaults_and_range():
+    assert GatewayConfig(providers={}, models={}).cache.semantic_threshold == 0.9
+    for bad in (0, 1.01):
+        with pytest.raises(ValidationError):
+            GatewayConfig(providers={}, models={}, cache={"semantic_threshold": bad})
