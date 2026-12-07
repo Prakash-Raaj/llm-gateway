@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS api_keys (
 ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS rpm_limit INT NOT NULL DEFAULT 60;
 ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS tpm_limit INT NOT NULL DEFAULT 100000;
 
+-- Added in Phase 4: per-key semantic cache threshold; NULL = use the config default
+ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS semantic_threshold DOUBLE PRECISION;
+
 CREATE TABLE IF NOT EXISTS usage_logs (
     id                BIGSERIAL PRIMARY KEY,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -54,6 +57,9 @@ CREATE TABLE IF NOT EXISTS semantic_cache (
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Added for the semantic cache: hash of everything except the question (see cache.semantic_parts)
+ALTER TABLE semantic_cache ADD COLUMN IF NOT EXISTS context TEXT NOT NULL DEFAULT '';
+
 -- HNSW graph index: fast approximate nearest-neighbour search by cosine distance (<=>)
 CREATE INDEX IF NOT EXISTS semantic_cache_embedding_hnsw
     ON semantic_cache USING hnsw (embedding vector_cosine_ops);
@@ -80,4 +86,5 @@ async def create_db_pool(dsn: str, dims: int | None = None) -> asyncpg.Pool:
         await init_db(conn, dims)
     finally:
         await conn.close()
-    return await asyncpg.create_pool(dsn, init=register_vector)
+    settings = {"hnsw.iterative_scan": "strict_order"}
+    return await asyncpg.create_pool(dsn, init=register_vector, server_settings=settings)

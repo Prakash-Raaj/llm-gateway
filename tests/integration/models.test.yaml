@@ -8,7 +8,10 @@ retry:
 circuit_breaker:
   failure_threshold: 3
   cooldown_s: 0.3
-
+# Mock vectors are hashed words, so a lower threshold: "what is redis" vs "what is redis exactly" = 0.87
+cache:
+  semantic_threshold: 0.8
+  semantic_timeout_s: 0.2
 # Fake embeddings from the mock provider (hashed words), same size as nomic-embed-text
 embeddings:
   provider: mock

@@ -38,6 +38,7 @@ async def test_ollama_embed_sends_batch_and_parses_vectors():
     assert b'"input":["hello","world"]' in seen["body"].replace(b" ", b"")
     assert res.embeddings == [[0.1, 0.2], [0.3, 0.4]]
     assert res.usage.input_tokens == 6
+    assert b'"keep_alive":-1' in seen["body"].replace(b" ", b"")  # model stays loaded
 
 
 async def test_ollama_embed_unknown_model_is_bad_request():

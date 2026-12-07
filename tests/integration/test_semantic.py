@@ -1,3 +1,6 @@
+import asyncio
+import time
+
 import pytest
 
 from app.main import app
@@ -50,3 +53,79 @@ async def test_wrong_vector_size_from_provider_is_rejected(store, monkeypatch):
     monkeypatch.setattr(store.provider, "embed_dim", 16)
     with pytest.raises(ValueError, match="returned 16 dimensions, expected 768"):
         await store.insert("mock", "what is redis", ANSWER)
+
+
+# --- context and lookup (semantic cache) ---
+
+async def test_nearest_only_searches_the_same_context(store):
+    await store.insert("mock", "what is redis", ANSWER, context="system-prompt-a")
+    assert await store.nearest("mock", "what is redis", context="system-prompt-b") == []
+    assert len(await store.nearest("mock", "what is redis", context="system-prompt-a")) == 1
+
+
+async def test_given_vector_is_used_instead_of_embedding(store, monkeypatch):
+    vector = await store.embed("what is redis")
+
+    async def no_embedding(text):
+        raise AssertionError("should not embed again")
+
+    monkeypatch.setattr(store, "embed", no_embedding)
+    await store.insert("mock", "what is redis", ANSWER, vector=vector)
+    [match] = await store.nearest("mock", "what is redis", vector=vector)
+    assert match.prompt == "what is redis"
+
+
+async def test_lookup_hits_at_or_above_threshold(store):
+    await store.insert("mock", "what is redis", ANSWER)
+    match, vector = await store.lookup("mock", "", "what is redis exactly", threshold=0.8, timeout_s=1)
+    assert match is not None and match.similarity >= 0.8
+    assert len(vector) == 768
+
+
+async def test_lookup_below_threshold_is_a_miss_but_returns_vector(store):
+    await store.insert("mock", "what is redis", ANSWER)
+    match, vector = await store.lookup("mock", "", "what is redis exactly", threshold=0.95, timeout_s=1)
+    assert match is None
+    assert vector is not None  # so the gateway can save the new answer without embedding again
+
+
+async def test_lookup_fails_open_on_errors(store, monkeypatch):
+    async def broken(text):
+        raise ConnectionError("embedding service down")
+
+    monkeypatch.setattr(store, "embed", broken)
+    assert await store.lookup("mock", "", "what is redis", threshold=0.8, timeout_s=1) == (None, None)
+
+
+async def test_lookup_fails_open_on_timeout(store, monkeypatch):
+    async def slow(text):
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(store, "embed", slow)
+    start = time.perf_counter()
+    assert await store.lookup("mock", "", "what is redis", threshold=0.8, timeout_s=0.1) == (None, None)
+    assert time.perf_counter() - start < 0.5
+
+
+async def test_connections_use_iterative_index_scans(client):
+    assert await app.state.db.fetchval("SHOW hnsw.iterative_scan") == "strict_order"
+
+
+async def test_warm_up_embeds_once(store, monkeypatch):
+    calls = []
+
+    async def record(text):
+        calls.append(text)
+        return [0.0] * 768
+
+    monkeypatch.setattr(store, "embed", record)
+    await store.warm_up()
+    assert len(calls) == 1
+
+
+async def test_warm_up_fails_open(store, monkeypatch):
+    async def broken(text):
+        raise ConnectionError("Ollama is not running")
+
+    monkeypatch.setattr(store, "embed", broken)
+    await store.warm_up()  # logs a warning, does not raise

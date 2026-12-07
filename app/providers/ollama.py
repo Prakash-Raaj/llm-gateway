@@ -83,10 +83,10 @@ class OllamaProvider(Provider):
         except httpx.RequestError as e:
             raise ProviderUnavailableError(f"Ollama unreachable: {e}") from e
 
-    # Texts -> vectors via ollama /api/embed (one request for the whole batch)
+    # Texts -> vectors via Ollama /api/embed (one request for the whole batch); keep_alive -1 = never unload
     async def embed(self, texts: list[str], model : str)-> EmbedResponse:
         try:
-            r = await self.client.post("/api/embed", json={"model": model, "input": texts})
+            r = await self.client.post("/api/embed", json={"model": model, "input": texts, "keep_alive": -1})
         except httpx.RequestError as e:
             raise ProviderUnavailableError(f"ollama unreachable {e}") from e
 

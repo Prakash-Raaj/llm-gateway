@@ -9,7 +9,7 @@ from fastapi.responses import StreamingResponse
 from app.admin import router as admin_router
 from app.auth import ApiKey
 from app.breaker import CircuitBreaker
-from app.cache import ResponseCache, cache_key, is_cacheable
+from app.cache import ResponseCache, cache_key, is_cacheable, semantic_parts
 from app.config import ModelRoute, load_config
 from app.db import create_db_pool
 from app.providers.base import (
@@ -55,6 +55,8 @@ async def lifespan(app:FastAPI):
     app.state.breaker = CircuitBreaker(app.state.redis, app.state.config.circuit_breaker)
     app.state.cache = ResponseCache(app.state.redis, app.state.config.cache)
     app.state.semantic = SemanticStore(app.state.db, app.state.providers[emb.provider], emb) if emb else None
+    if app.state.semantic:
+        await app.state.semantic.warm_up()
     yield
     # Close connections on shutdown
     await app.state.usage.stop()
@@ -125,11 +127,34 @@ async def chat_completions(body: ChatCompletionRequest,
     # cache check comes before the TPM reservation: a hit uses no provider tokens
     opt_in = request.headers.get("X-Gateway-Cache") == "force"
     key = cache_key(body) if is_cacheable(body, opt_in) else None
-    if key and (cached := await app.state.cache.get(key)):
+
+    # Answer from a cache: log it as a free hit and say which cache answered
+    def cache_hit(cached: ChatCompletionResponse, kind: str) -> ChatCompletionResponse:
         record(200, Usage(input_tokens=cached.usage.prompt_tokens,
                           output_tokens=cached.usage.completion_tokens), cache_hit=True)
-        response.headers["X-Cache"] = "HIT"
+        response.headers["X-Cache"] = kind
         return cached
+
+    # 1. Exact cache (Redis): same request, word for word
+    if key and (cached := await app.state.cache.get(key)):
+        return cache_hit(cached, "HIT")
+
+    # 2. Semantic cache (pgvector): same context, a question close enough in meaning
+    cache_cfg = app.state.config.cache
+    use_semantic = key and app.state.semantic and cache_cfg.enabled
+    parts = semantic_parts(body) if use_semantic else None
+    vector = None  # the question's vector, reused to save the answer after a miss
+    if parts:
+        context, question = parts
+        threshold = api_key.semantic_threshold or cache_cfg.semantic_threshold
+        match, vector = await app.state.semantic.lookup(
+            body.model, context, question, threshold, cache_cfg.semantic_timeout_s
+        )
+        if match:
+            cached = ChatCompletionResponse.model_validate(match.response)
+            await app.state.cache.set(key, cached)  # this exact wording becomes an exact hit next time
+            response.headers["X-Cache-Similarity"] = f"{match.similarity:.3f}"
+            return cache_hit(cached, "SEMANTIC_HIT")
 
 
     reserved = await reserve_tokens(request, api_key, estimate_request_tokens(body))
@@ -215,6 +240,10 @@ async def chat_completions(body: ChatCompletionRequest,
     # Only the requested model's own answers are cached, not a fallback's
     if key and served is route:
         await app.state.cache.set(key, result)
+        if parts and vector is not None:
+            context, question = parts
+            stored = result.model_dump(exclude={"id", "created"})  # each hit gets a fresh id and timestamp
+            await app.state.semantic.save(body.model, context, question, stored, vector)
     return result
 
 

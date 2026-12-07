@@ -31,6 +31,21 @@ def is_cacheable(body: ChatCompletionRequest, opt_in: bool = False) -> bool:
         return False
     return opt_in or body.temperature == 0
 
+# Semantic cache splits a request in two: everything but the last user message must match exactly
+# (hashed into `context`), the last user message only in meaning. None = not semantically cacheable.
+def semantic_parts(body:ChatCompletionRequest)-> tuple[str, str] | None:
+    *history, last = body.messages
+    if last.role != "user":
+        return None
+    payload = {
+        "messages": [{"role": m.role, "content": m.content.strip()} for m in history],
+        "temperature" : body.temperature,
+        "max_tokens" : body.max_tokens
+    }
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode()).hexdigest(), last.content.strip()
+
+
 class ResponseCache:
     def __init__(self, redis, cfg: CacheConfig):
         self.redis = redis
