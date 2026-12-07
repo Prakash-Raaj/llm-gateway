@@ -2,7 +2,6 @@ import os
 import time
 from contextlib import asynccontextmanager
 
-import asyncpg
 import redis.asyncio as redis
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -12,7 +11,7 @@ from app.auth import ApiKey
 from app.breaker import CircuitBreaker
 from app.cache import ResponseCache, cache_key, is_cacheable
 from app.config import ModelRoute, load_config
-from app.db import init_db
+from app.db import create_db_pool
 from app.providers.base import (
     ChatRequest,
     Message,
@@ -34,6 +33,7 @@ from app.schemas.openai import (
     Choice,
     CompletionUsage,
 )
+from app.semantic import SemanticStore
 from app.streaming import openai_sse
 from app.tokens import estimate_request_tokens
 from app.usage import UsageLogger, UsageRecord
@@ -42,17 +42,19 @@ from app.usage import UsageLogger, UsageRecord
 # Runs on startup (before yield) and shutdown (after yield).
 @asynccontextmanager
 async def lifespan(app:FastAPI):
+    # Config first: the vector size decides the semantic_cache table
+    app.state.config = load_config(os.environ.get("CONFIG_PATH", "config/models.yaml"))
+    emb = app.state.config.embeddings
     # Open a reusable pool of Postgres connections and a Redis client
-    app.state.db = await asyncpg.create_pool(os.environ["DATABASE_URL"])
-    await init_db(app.state.db)
+    app.state.db = await create_db_pool(os.environ["DATABASE_URL"], emb.dimensions if emb else None)
     app.state.usage = UsageLogger(app.state.db)
     app.state.usage.start()
     app.state.redis = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     app.state.limiter = RateLimiter(app.state.redis)
-    app.state.config = load_config(os.environ.get("CONFIG_PATH", "config/models.yaml"))
     app.state.providers = build_providers(app.state.config)
     app.state.breaker = CircuitBreaker(app.state.redis, app.state.config.circuit_breaker)
     app.state.cache = ResponseCache(app.state.redis, app.state.config.cache)
+    app.state.semantic = SemanticStore(app.state.db, app.state.providers[emb.provider], emb) if emb else None
     yield
     # Close connections on shutdown
     await app.state.usage.stop()

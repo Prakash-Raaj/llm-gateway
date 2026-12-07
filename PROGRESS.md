@@ -83,3 +83,17 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 ## Open items
 - Remove the hard-coded gateway key from `scripts/test_openai_sdk.py` and read it from `.env` instead.
 - Consider logging retry attempts per request (`attempts` column in `usage_logs`).
+
+
+## Phase 4: Caching
+
+### 2026-12-03: Redis response cache
+- Identical **temperature-0** requests (or `X-Gateway-Cache: force`) are answered from Redis; key = SHA-256 of model + normalized messages + params.
+- `X-Cache: HIT/MISS` header; hits are logged with `cache_hit = true` and cost $0. Fails open if Redis is down.
+
+### 2026-12-06: Embeddings + pgvector
+- `embed()` on the Ollama provider (`/api/embed`, batched) with **nomic-embed-text** (768 dimensions); the mock provider makes deterministic fake vectors (hashed words) so tests need no model.
+- `embeddings:` section in `models.yaml`, checked at startup: unknown provider, a provider that can't embed, or more than 2000 dimensions (HNSW's limit) stops the gateway.
+- `semantic_cache` table (`vector(768)`, model, prompt, response JSONB, created_at) with an **HNSW index** (`vector_cosine_ops`); startup fails if the column size differs from the config.
+- `SemanticStore.insert()` / `nearest()`: k nearest prompts by cosine distance, filtered by model.
+- Demo (`scripts/semantic_demo.py`, real Ollama): paraphrases score **0.97** similarity, a related but different question **0.72**, unrelated text **≤ 0.39**; embed + search takes **~15 ms**.

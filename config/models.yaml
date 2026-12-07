@@ -11,7 +11,11 @@ circuit_breaker:
 cache:
   enabled: true
   ttl_s: 3600
-
+# Turn prompts into vectors for pgvector (nearest-neighbour search)
+embeddings:
+  provider: ollama
+  model: nomic-embed-text
+  dimensions: 768
 # Where each provider lives and how to authenticate
 providers:
   ollama:
