@@ -119,9 +119,11 @@ def test_real_config_embeds_with_nomic():
     emb = load_config("config/models.yaml").embeddings
     assert (emb.provider, emb.model, emb.dimensions) == ("ollama", "nomic-embed-text", 768)
 
+def test_real_config_uses_the_measured_threshold():
+    assert load_config("config/models.yaml").cache.semantic_threshold == 0.92
 
 def test_semantic_threshold_defaults_and_range():
-    assert GatewayConfig(providers={}, models={}).cache.semantic_threshold == 0.9
+    assert GatewayConfig(providers={}, models={}).cache.semantic_threshold == 0.92
     for bad in (0, 1.01):
         with pytest.raises(ValidationError):
             GatewayConfig(providers={}, models={}, cache={"semantic_threshold": bad})

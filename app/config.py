@@ -41,7 +41,7 @@ class BreakerConfig(BaseModel):
 class CacheConfig(BaseModel):
     enabled: bool = True
     ttl_s: int = Field(3600, gt=0)  # how long a cached answer stays valid
-    semantic_threshold: float = Field(0.9, gt=0, le=1) #min cosine similarity to resuse an answer
+    semantic_threshold: float = Field(0.92, gt=0, le=1) #min cosine similarity to resuse an answer
     semantic_timeout_s: float = Field(1.0, gt=0) #slower lookups count as a miss
 
 class EmbeddingConfig(BaseModel):

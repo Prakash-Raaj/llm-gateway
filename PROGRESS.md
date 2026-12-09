@@ -11,7 +11,7 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 - **Timeouts:** a provider that hangs for 2 s is cut off and answered with **504 in under 1 s** (0.2 s timeout × 3 attempts).
 - **Quality:** 105 tests (unit + integration with real Postgres and Redis via testcontainers), ruff linting, and GitHub Actions CI on every push.
 - **Semantic cache:** paraphrased prompts ("Which city is France's capital?" after "What is the capital of France?") are answered from pgvector at 0.972 similarity in **20–50 ms instead of ~0.5–1.3 s** from llama3.2, with exact repeats served from Redis in ~4 ms.
-
+- **Semantic cache threshold:** chosen from a 100-pair labelled eval with 40 hard negatives instead of guessed. **0.92** caps wrong cached answers at **≤5%** (precision 89%); the original 0.90 guess turned out to be strictly worse than 0.88. Per-key overrides go up to 74% hit rate for tolerant workloads.
 ---
 
 ## Phase 1: Foundation
@@ -84,6 +84,8 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 ## Open items
 - Remove the hard-coded gateway key from `scripts/test_openai_sdk.py` and read it from `.env` instead.
 - Consider logging retry attempts per request (`attempts` column in `usage_logs`).
+- nomic-embed-text was trained with `search_query:` / `search_document:` prefixes; the gateway sends raw text. Re-run the sweep with prefixes to see if they separate hard negatives better.
+- Grow the eval set from real traffic (prompts from `usage_logs`), since the current set over-represents near-misses.
 
 
 ## Phase 4: Caching
@@ -98,6 +100,13 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 - `semantic_cache` table (`vector(768)`, model, prompt, response JSONB, created_at) with an **HNSW index** (`vector_cosine_ops`); startup fails if the column size differs from the config.
 - `SemanticStore.insert()` / `nearest()`: k nearest prompts by cosine distance, filtered by model.
 - Demo (`scripts/semantic_demo.py`, real Ollama): paraphrases score **0.97** similarity, a related but different question **0.72**, unrelated text **≤ 0.39**; embed + search takes **~15 ms**.
+
+### 2026-12-09: Measured semantic cache threshold
+- Labelled set of **100 prompt pairs** (`evals/semantic_pairs.jsonl`): 50 paraphrases, 40 hard negatives (same topic, different answer), 10 unrelated; validated by tests.
+- Pure metrics (`evals/metrics.py`): hit rate, false-hit rate, precision, cost saved per threshold; `pick_threshold` = lowest threshold within a false-hit budget. Unit-tested with hand-checked data.
+- `scripts/threshold_sweep.py` embeds the 152 distinct prompts through the gateway's embedding provider (~7 ms each, batched) and writes `evals/results.md`.
+- **Decision: threshold 0.92** (≤5% false hits → 32% of paraphrases served, precision 89%), per-key override for tolerant workloads (0.86 → 74% hits at 10% false hits). The old guess 0.90 was strictly worse than 0.88.
+- Finding: no threshold gets 0% false hits; "Celsius→Fahrenheit" vs "Fahrenheit→Celsius" scores 0.991. Embeddings miss direction and qualifiers.
 
 
 ### 2026-12-07: Semantic cache in the request path
