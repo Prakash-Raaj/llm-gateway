@@ -1,0 +1,100 @@
+{"a": "What is the capital of France?", "b": "Which city is France's capital?", "kind": "paraphrase"}
+{"a": "How do I reverse a list in Python?", "b": "What's the way to reverse a Python list?", "kind": "paraphrase"}
+{"a": "Explain the difference between TCP and UDP.", "b": "How is TCP different from UDP?", "kind": "paraphrase"}
+{"a": "What is a circuit breaker in microservices?", "b": "Can you explain the circuit breaker pattern for microservices?", "kind": "paraphrase"}
+{"a": "How do I bake a chocolate cake?", "b": "Give me a recipe for chocolate cake.", "kind": "paraphrase"}
+{"a": "What does HTTP status code 404 mean?", "b": "What is a 404 error in HTTP?", "kind": "paraphrase"}
+{"a": "How many days are in a leap year?", "b": "A leap year has how many days?", "kind": "paraphrase"}
+{"a": "What is the boiling point of water at sea level?", "b": "At what temperature does water boil at sea level?", "kind": "paraphrase"}
+{"a": "How do I undo the last git commit?", "b": "How can I revert my most recent commit in git?", "kind": "paraphrase"}
+{"a": "Who wrote Pride and Prejudice?", "b": "Who is the author of Pride and Prejudice?", "kind": "paraphrase"}
+{"a": "What is the speed of light?", "b": "How fast does light travel?", "kind": "paraphrase"}
+{"a": "How do I center a div in CSS?", "b": "What's the best way to center a div with CSS?", "kind": "paraphrase"}
+{"a": "What causes rain?", "b": "Why does it rain?", "kind": "paraphrase"}
+{"a": "How do I convert Celsius to Fahrenheit?", "b": "What's the formula to go from Celsius to Fahrenheit?", "kind": "paraphrase"}
+{"a": "What is Docker used for?", "b": "What's the purpose of Docker?", "kind": "paraphrase"}
+{"a": "How can I improve my sleep quality?", "b": "Tips for sleeping better?", "kind": "paraphrase"}
+{"a": "What is compound interest?", "b": "Can you explain how compound interest works?", "kind": "paraphrase"}
+{"a": "How do I make a cup of green tea?", "b": "What's the right way to brew green tea?", "kind": "paraphrase"}
+{"a": "What is the tallest mountain in the world?", "b": "Which mountain is the highest on Earth?", "kind": "paraphrase"}
+{"a": "How do I read a CSV file in pandas?", "b": "Load a CSV into a pandas DataFrame, how?", "kind": "paraphrase"}
+{"a": "What is the difference between a list and a tuple in Python?", "b": "Python: list vs tuple, what's the difference?", "kind": "paraphrase"}
+{"a": "How long should I boil an egg for a soft yolk?", "b": "How many minutes to soft-boil an egg?", "kind": "paraphrase"}
+{"a": "What is photosynthesis?", "b": "Explain photosynthesis to me.", "kind": "paraphrase"}
+{"a": "How do I check my Python version?", "b": "What command shows which version of Python I have?", "kind": "paraphrase"}
+{"a": "What is an API?", "b": "Can you explain what an API is?", "kind": "paraphrase"}
+{"a": "What are the symptoms of dehydration?", "b": "How can I tell if I'm dehydrated?", "kind": "paraphrase"}
+{"a": "How do I delete a branch in git?", "b": "Command to remove a git branch?", "kind": "paraphrase"}
+{"a": "Why is the sky blue?", "b": "What makes the sky look blue?", "kind": "paraphrase"}
+{"a": "How many continents are there?", "b": "What is the number of continents on Earth?", "kind": "paraphrase"}
+{"a": "What is a hash table?", "b": "Explain how hash tables work.", "kind": "paraphrase"}
+{"a": "How do I install numpy?", "b": "What's the command to install numpy with pip?", "kind": "paraphrase"}
+{"a": "What's a good way to learn Spanish quickly?", "b": "How can I learn Spanish fast?", "kind": "paraphrase"}
+{"a": "What is inflation?", "b": "Explain what inflation means in economics.", "kind": "paraphrase"}
+{"a": "how do i exit vim", "b": "How do I quit the Vim editor?", "kind": "paraphrase"}
+{"a": "What is the population of Japan?", "b": "How many people live in Japan?", "kind": "paraphrase"}
+{"a": "What is the difference between RAM and storage?", "b": "How does RAM differ from disk storage?", "kind": "paraphrase"}
+{"a": "Recommend a good book on habits.", "b": "Can you suggest a book about building habits?", "kind": "paraphrase"}
+{"a": "How do I sort a dictionary by value in Python?", "b": "Python: sort dict by its values", "kind": "paraphrase"}
+{"a": "What is a black hole?", "b": "Can you describe what a black hole is?", "kind": "paraphrase"}
+{"a": "How do I write a for loop in JavaScript?", "b": "JavaScript for loop syntax?", "kind": "paraphrase"}
+{"a": "What does a VPN do?", "b": "What is the purpose of a VPN?", "kind": "paraphrase"}
+{"a": "When did World War II end?", "b": "In what year did WW2 end?", "kind": "paraphrase"}
+{"a": "How do I remove duplicates from a list in Python?", "b": "Best way to dedupe a Python list?", "kind": "paraphrase"}
+{"a": "What is the meaning of 'ephemeral'?", "b": "Define the word ephemeral.", "kind": "paraphrase"}
+{"a": "How often should I water a cactus?", "b": "How frequently does a cactus need watering?", "kind": "paraphrase"}
+{"a": "What is Kubernetes?", "b": "Explain what Kubernetes is used for.", "kind": "paraphrase"}
+{"a": "How do I calculate the area of a circle?", "b": "What's the formula for a circle's area?", "kind": "paraphrase"}
+{"a": "What is the difference between affect and effect?", "b": "Affect vs effect: when do I use each?", "kind": "paraphrase"}
+{"a": "Translate 'thank you' into French.", "b": "How do you say thank you in French?", "kind": "paraphrase"}
+{"a": "What's the time complexity of binary search?", "b": "How fast is binary search in big-O terms?", "kind": "paraphrase"}
+{"a": "What is the capital of France?", "b": "What is the capital of Germany?", "kind": "hard_negative"}
+{"a": "How do I reverse a list in Python?", "b": "How do I sort a list in Python?", "kind": "hard_negative"}
+{"a": "Explain the difference between TCP and UDP.", "b": "Explain the difference between HTTP and HTTPS.", "kind": "hard_negative"}
+{"a": "How do I bake a chocolate cake?", "b": "How do I bake a carrot cake?", "kind": "hard_negative"}
+{"a": "What does HTTP status code 404 mean?", "b": "What does HTTP status code 500 mean?", "kind": "hard_negative"}
+{"a": "How do I convert Celsius to Fahrenheit?", "b": "How do I convert Fahrenheit to Celsius?", "kind": "hard_negative"}
+{"a": "How do I undo the last git commit?", "b": "How do I change the message of the last git commit?", "kind": "hard_negative"}
+{"a": "Who wrote Pride and Prejudice?", "b": "When was Pride and Prejudice published?", "kind": "hard_negative"}
+{"a": "What is the boiling point of water at sea level?", "b": "What is the freezing point of water?", "kind": "hard_negative"}
+{"a": "How do I center a div in CSS?", "b": "How do I make a div full width in CSS?", "kind": "hard_negative"}
+{"a": "What is the population of Japan?", "b": "What is the population of China?", "kind": "hard_negative"}
+{"a": "How do I read a CSV file in pandas?", "b": "How do I write a DataFrame to a CSV file in pandas?", "kind": "hard_negative"}
+{"a": "How do I install numpy?", "b": "How do I uninstall numpy?", "kind": "hard_negative"}
+{"a": "What are the symptoms of dehydration?", "b": "What are the symptoms of diabetes?", "kind": "hard_negative"}
+{"a": "How do I delete a branch in git?", "b": "How do I create a branch in git?", "kind": "hard_negative"}
+{"a": "What is the tallest mountain in the world?", "b": "What is the longest river in the world?", "kind": "hard_negative"}
+{"a": "How long should I boil an egg for a soft yolk?", "b": "How long should I boil an egg for a hard yolk?", "kind": "hard_negative"}
+{"a": "When did World War II end?", "b": "When did World War I end?", "kind": "hard_negative"}
+{"a": "What is the speed of light?", "b": "What is the speed of sound?", "kind": "hard_negative"}
+{"a": "What is the difference between a list and a tuple in Python?", "b": "What is the difference between a list and a set in Python?", "kind": "hard_negative"}
+{"a": "How do I write a for loop in JavaScript?", "b": "How do I write a for loop in Python?", "kind": "hard_negative"}
+{"a": "What is compound interest?", "b": "What is simple interest?", "kind": "hard_negative"}
+{"a": "How do I make a cup of green tea?", "b": "How do I make coffee with a French press?", "kind": "hard_negative"}
+{"a": "Translate 'thank you' into French.", "b": "Translate 'thank you' into German.", "kind": "hard_negative"}
+{"a": "What's the time complexity of binary search?", "b": "What's the time complexity of quicksort?", "kind": "hard_negative"}
+{"a": "How do I sort a dictionary by value in Python?", "b": "How do I sort a dictionary by key in Python?", "kind": "hard_negative"}
+{"a": "What is inflation?", "b": "What is deflation?", "kind": "hard_negative"}
+{"a": "How do I calculate the area of a circle?", "b": "How do I calculate the circumference of a circle?", "kind": "hard_negative"}
+{"a": "How often should I water a cactus?", "b": "How often should I water a fern?", "kind": "hard_negative"}
+{"a": "What does a VPN do?", "b": "What does a firewall do?", "kind": "hard_negative"}
+{"a": "What is Docker used for?", "b": "What is Terraform used for?", "kind": "hard_negative"}
+{"a": "How many days are in a leap year?", "b": "How many weeks are in a year?", "kind": "hard_negative"}
+{"a": "What is a black hole?", "b": "What is a neutron star?", "kind": "hard_negative"}
+{"a": "What is the meaning of 'ephemeral'?", "b": "What is the meaning of 'ubiquitous'?", "kind": "hard_negative"}
+{"a": "How do I check my Python version?", "b": "How do I upgrade my Python version?", "kind": "hard_negative"}
+{"a": "Is it safe to eat raw eggs?", "b": "Is it safe to eat raw chicken?", "kind": "hard_negative"}
+{"a": "What's the best laptop for programming under $1000?", "b": "What's the best laptop for gaming under $1000?", "kind": "hard_negative"}
+{"a": "How do I remove duplicates from a list in Python?", "b": "How do I find duplicates in a list in Python?", "kind": "hard_negative"}
+{"a": "What is a hash table?", "b": "What is a binary tree?", "kind": "hard_negative"}
+{"a": "Why is the sky blue?", "b": "Why is the ocean salty?", "kind": "hard_negative"}
+{"a": "What is the capital of France?", "b": "How do I fix a flat bicycle tire?", "kind": "unrelated"}
+{"a": "How do I reverse a list in Python?", "b": "What are the health benefits of yoga?", "kind": "unrelated"}
+{"a": "What causes rain?", "b": "How do I file my taxes online?", "kind": "unrelated"}
+{"a": "What is Kubernetes?", "b": "What are the best pizza toppings?", "kind": "unrelated"}
+{"a": "How can I improve my sleep quality?", "b": "What is the derivative of x squared?", "kind": "unrelated"}
+{"a": "What is an API?", "b": "Who painted the Mona Lisa?", "kind": "unrelated"}
+{"a": "What's a good way to learn Spanish quickly?", "b": "How do I change a car's oil?", "kind": "unrelated"}
+{"a": "What is photosynthesis?", "b": "How do I set up a Python virtual environment?", "kind": "unrelated"}
+{"a": "Recommend a good book on habits.", "b": "What's the weather like on Mars?", "kind": "unrelated"}
+{"a": "What does a VPN do?", "b": "How do I make a sourdough starter?", "kind": "unrelated"}
