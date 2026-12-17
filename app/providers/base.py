@@ -69,6 +69,10 @@ class ProviderTimeoutError(ProviderUnavailableError):
     """Provider took longer than its timeout -> retry or try another provider."""
 
 
+class CircuitOpenError(ProviderUnavailableError):
+    """Skipped without a call: the circuit breaker says this provider is failing."""
+
+
 class BadRequestError(ProviderError):
     """400 (bad input) -> don't retry, return error to client."""
 
