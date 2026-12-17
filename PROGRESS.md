@@ -9,8 +9,9 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 - **Fallbacks:** with Groq's API key disabled, requests for `groq-gpt-oss` were **transparently served by Gemini** (200 OK, `X-Gateway-Provider: gemini`, logged with `fallback = true` and Gemini's prices).
 - **Rate limiting:** a burst of 20 simultaneous requests on a 5 RPM key gave **exactly 5 × 200 and 15 × 429** with `Retry-After: 12s`, proving the Lua token bucket is race-free.
 - **Timeouts:** a provider that hangs for 2 s is cut off and answered with **504 in under 1 s** (0.2 s timeout × 3 attempts).
-- **Quality:** 105 tests (unit + integration with real Postgres and Redis via testcontainers), ruff linting, and GitHub Actions CI on every push.
+- **Quality:** 244 Python tests (unit + integration with real Postgres and Redis via testcontainers) plus 8 dashboard tests (Vitest), ruff linting, and GitHub Actions CI on every push (backend and dashboard jobs).
 - **Semantic cache:** paraphrased prompts ("Which city is France's capital?" after "What is the capital of France?") are answered from pgvector at 0.972 similarity in **20–50 ms instead of ~0.5–1.3 s** from llama3.2, with exact repeats served from Redis in ~4 ms.
+- **Hidden failures made visible:** in a 200-request seeded run, clients saw **0 errors** on the 22 requests that a fallback rescued, while the new per-attempt log recorded **21 failed attempts and 24 circuit-open skips** on the provider behind them. A request-level log alone would have shown a perfectly healthy provider.
 - **Semantic cache threshold:** chosen from a 100-pair labelled eval with 40 hard negatives instead of guessed. **0.92** caps wrong cached answers at **≤5%** (precision 89%); the original 0.90 guess turned out to be strictly worse than 0.88. Per-key overrides go up to 74% hit rate for tolerant workloads.
 ---
 
@@ -83,7 +84,10 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 
 ## Open items
 - Remove the hard-coded gateway key from `scripts/test_openai_sdk.py` and read it from `.env` instead.
-- Consider logging retry attempts per request (`attempts` column in `usage_logs`).
+- ~~Consider logging retry attempts per request~~: done in Phase 5 as the `provider_errors` table (one row per failed attempt).
+- Log time to first token for streams; `latency_ms` is currently the whole stream.
+- Stats queries filter on `created_at` alone, which the `(api_key_id, created_at)` index can't serve; add a `created_at` (or BRIN) index when `usage_logs` gets large. Measure it in the load test.
+- Dashboard auth keeps the admin key in `sessionStorage`; move to an httpOnly session cookie (+ CSRF) before deploying anywhere shared.
 - nomic-embed-text was trained with `search_query:` / `search_document:` prefixes; the gateway sends raw text. Re-run the sweep with prefixes to see if they separate hard negatives better.
 - Grow the eval set from real traffic (prompts from `usage_logs`), since the current set over-represents near-misses.
 
@@ -116,3 +120,24 @@ A running log of what I've built in this LLM gateway, the decisions behind it, a
 - Fails open: embedding errors or lookups slower than `semantic_timeout_s` (1 s) count as a miss. HNSW **iterative index scans** so model/context filters don't starve the search.
 - Found on real hardware: Ollama unloads idle models after 5 min, and a cold load (5.6 s) made every lookup time out. Fixed with `keep_alive: -1` for embeddings and a warm-up at startup.
 - Demo (`scripts/semantic_cache_demo.py`, llama3.2): paraphrases served from the semantic cache at similarity **0.972** in **20–50 ms vs 460–1290 ms** from the model; a related but different question correctly missed.
+
+---
+
+## Phase 5: Dashboard and observability (part 1: dashboard)
+
+### 2026-12-15: Stats API, usage over time
+- `app/stats.py`: read-only router under `/admin` (admin key required). `GET /admin/me` is the dashboard's login check.
+- `GET /admin/stats/usage?hours=&bucket=minute|hour|day`: requests, tokens and cost per bucket. `generate_series` + `LEFT JOIN` zero-fills empty buckets; capped at 1000 buckets and 30 days. DB sessions pinned to UTC so buckets don't depend on the server's time zone.
+
+### 2026-12-16: Cost, latency, cache and errors
+- **Cost** (`/admin/stats/cost`): per API key (name from a join, revoked keys keep their history), per *served* model (fallback cost belongs to the provider that answered) and total, in one `GROUPING SETS` scan; `GROUPING()` tells "not grouped" apart from a real NULL (unknown models). Billed tokens exclude cache hits.
+- **Latency** (`/admin/stats/latency`): p50/p95/p99/max with `percentile_disc` (real observed values, one sort for all three) over successful requests only; cache hits reported separately so they don't flatter provider latency. No data gives `null`, not 0 ms.
+- **Cache** (`/admin/stats/cache`): new `cache_status` column (`HIT`, `SEMANTIC_HIT`, `MISS`, `BYPASS`). Hit rate = hits / lookups, so never-cacheable requests (default temperature, streams) no longer count as misses; `NULLIF` makes "no lookups" `null` instead of a division error.
+- **Errors** (`/admin/stats/errors`): new `provider_errors` table with one row per failed provider attempt, fed by an `on_error` hook in `with_retries` / `call_with_fallbacks` and written through the existing background logger. It includes retries, fallback-rescued failures, mid-stream failures and `CircuitOpenError` skips (bad client input is excluded, matching the breaker). The endpoint reports both what clients saw and each provider's failure rate.
+
+### 2026-12-16: Seed traffic + React dashboard
+- `scripts/seed_traffic.py`: weighted mix of normal, cacheable, paraphrased, streaming, flaky, fallback, failing and unknown-model requests through mock models only, using a temporary high-limit key that is revoked afterwards. New `mock-fallback` model (always fails, rescued by `mock`) in `models.yaml`.
+- `dashboard/` (React 19 + Vite + TypeScript): login with the admin key (checked against `/admin/me`, kept in `sessionStorage`, any 401 signs out), a time-range picker, five stat tiles and tables for all five endpoints. Vite proxies `/admin`, so no CORS. Light and dark themes; failure rates carry an icon + word, not color alone.
+- Seeded run (200 requests, mock models): error rate **6.5%** as seen by clients, cache hit rate **82%** (50 exact hits / 61 lookups; semantic hits 0 because Ollama wasn't running, and the lookups failed open), provider p50 **304 ms / p95 682 ms** vs cache p50 **0 ms**; `mock-flaky` failed **45%** of attempts while clients saw just 1 error from it.
+- Tests: 244 Python (194 at the start of the phase) + 8 Vitest tests for the API client and formatting; CI gained a `dashboard` job (npm ci, test, type-check + build).
+

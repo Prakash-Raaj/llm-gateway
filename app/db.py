@@ -41,8 +41,26 @@ ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS fallback BOOLEAN NOT NULL DEFAUL
 -- Added in Phase 4: true when the answer came from the response cache (no provider call)
 ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS cache_hit BOOLEAN NOT NULL DEFAULT false;
 
+-- Added in Phase 5: HIT, SEMANTIC_HIT, MISS or BYPASS; NULL if the request ended before the cache check
+ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS cache_status TEXT;
+
+-- Added in Phase 5: one row per failed provider attempt (retries and fallbacks included), so failures a
+-- fallback rescued are still visible; usage_logs only has the request's final outcome
+CREATE TABLE IF NOT EXISTS provider_errors (
+    id              BIGSERIAL PRIMARY KEY,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    api_key_id      BIGINT REFERENCES api_keys(id),
+    model           TEXT NOT NULL,          -- name the client asked for
+    provider        TEXT NOT NULL,          -- provider that failed (or was skipped)
+    provider_model  TEXT NOT NULL,
+    error_type      TEXT NOT NULL,          -- e.g. RateLimitError, ProviderTimeoutError, CircuitOpenError
+    error           TEXT
+);
+CREATE INDEX IF NOT EXISTS provider_errors_time ON provider_errors (created_at);
+
 -- Fast lookups like "usage for key X this month"
 CREATE INDEX IF NOT EXISTS usage_logs_key_time ON usage_logs (api_key_id, created_at);
+
 """
 
 
@@ -86,5 +104,5 @@ async def create_db_pool(dsn: str, dims: int | None = None) -> asyncpg.Pool:
         await init_db(conn, dims)
     finally:
         await conn.close()
-    settings = {"hnsw.iterative_scan": "strict_order"}
+    settings = {"hnsw.iterative_scan": "strict_order", "timezone": "UTC"}
     return await asyncpg.create_pool(dsn, init=register_vector, server_settings=settings)

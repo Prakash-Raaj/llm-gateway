@@ -15,6 +15,8 @@ FastAPI (async), asyncpg + Postgres 17 with pgvector, Redis, httpx, Pydantic v2,
 - `app/tokens.py`: token estimate (~4 chars/token + `max_tokens`).
 - `app/auth.py`, `app/admin.py`: hashed API keys, Bearer auth, admin key endpoints (`rpm_limit`, `tpm_limit`).
 - `app/usage.py`, `app/db.py`: async usage logging to `usage_logs`; schema with `ALTER ... IF NOT EXISTS` migrations.
+- `app/stats.py`: admin-only read endpoints for the dashboard (`/admin/me`, `/admin/stats/usage|cost|latency|cache|errors`); `provider_errors` holds one row per failed provider attempt.
+- `dashboard/`: React + Vite admin dashboard (`npm run dev`, `npm test`, `npm run build`); Vite proxies `/admin` to the gateway.
 - `app/streaming.py`: provider chunks → OpenAI SSE; `on_finish` (async) logs usage and reconciles TPM.
 - `tests/`: unit tests; `tests/integration/`: real Postgres + Redis via testcontainers, app called through `httpx.ASGITransport`, mock-only config in `models.test.yaml`, chaos test.
 - `scripts/`: manual demos against the running gateway (burst test, flaky demo, OpenAI SDK).

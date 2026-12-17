@@ -113,3 +113,30 @@ def test_backoff_is_random():
     cfg = RetryConfig(base_delay_ms=1000)
     delays = {backoff_delay(1, cfg) for _ in range(20)}
     assert len(delays) > 1  # jitter: not the same wait every time
+
+# --- Failure reporting (feeds the provider_errors table) ---
+
+async def test_on_error_hears_every_failed_attempt():
+    seen = []
+    call = Flaky(fails=2, error=RateLimitError("busy"))
+    assert await with_retries(call, mock(0, 1), FAST, seen.append) == "ok"
+    assert [type(e) for e in seen] == [RateLimitError, RateLimitError]  # the success isn't reported
+
+
+async def test_on_error_hears_timeouts_and_the_final_failure():
+    seen = []
+
+    async def hang() -> str:
+        await asyncio.sleep(1)
+        return "never"
+
+    with pytest.raises(ProviderTimeoutError):
+        await with_retries(hang, mock(0, 0.02), FAST, seen.append)
+    assert len(seen) == 3 and all(isinstance(e, ProviderTimeoutError) for e in seen)
+
+
+async def test_on_error_ignores_bad_requests():
+    seen = []
+    with pytest.raises(BadRequestError):
+        await with_retries(Flaky(fails=1, error=BadRequestError("bad input")), mock(0, 1), FAST, seen.append)
+    assert seen == []  # the provider worked; the client's input didn't

@@ -10,6 +10,7 @@ from app.breaker import CircuitBreaker
 from app.config import ModelRoute, RetryConfig
 from app.providers.base import (
     BadRequestError,
+    CircuitOpenError,
     Provider,
     ProviderAuthError,
     ProviderError,
@@ -42,13 +43,21 @@ def backoff_delay(attempt: int, cfg: RetryConfig) -> float:
 
 # Run a provider call with a timeout; on a temporary failure, wait and try again.
 # `make_call` creates a NEW call each time, because an awaited call can't be awaited again.
-async def with_retries[T](make_call: Callable[[], Awaitable[T]], provider: Provider, cfg: RetryConfig) -> T:
+# `on_error` hears about every failed attempt except bad input (the provider worked; the request didn't).
+async def with_retries[T](
+    make_call: Callable[[], Awaitable[T]],
+    provider: Provider,
+    cfg: RetryConfig,
+    on_error: Callable[[ProviderError], None] | None = None,
+) -> T:
     for attempt in range(1, cfg.max_attempts + 1):
         try:
             return await with_timeout(make_call(), provider)
-        except RETRYABLE as e:
-            if attempt == cfg.max_attempts:
-                raise  # out of attempts: let the caller turn it into an HTTP error
+        except ProviderError as e:
+            if on_error and not isinstance(e, BadRequestError):
+                on_error(e)
+            if not isinstance(e, RETRYABLE) or attempt == cfg.max_attempts:
+                raise  # not worth retrying, or out of attempts: let the caller decide
             delay = backoff_delay(attempt, cfg)
             log.warning(
                 "%s failed (%s); retry %d of %d in %.2fs",
@@ -59,6 +68,7 @@ async def with_retries[T](make_call: Callable[[], Awaitable[T]], provider: Provi
 
 # Try each route in order, each with its own retries; return the result and the route that served it.
 # Providers whose circuit is open are skipped without being called.
+# `on_error(route, error)` is told about every failed attempt and every skip, even ones a fallback rescues.
 async def call_with_fallbacks[T](
     routes: list[ModelRoute],
     providers: dict[str, Provider],
@@ -66,16 +76,20 @@ async def call_with_fallbacks[T](
     make_call: Callable[[ModelRoute, Provider], Awaitable[T]],
     *,
     breaker: CircuitBreaker,
+    on_error: Callable[[ModelRoute, ProviderError], None] | None = None,
 ) -> tuple[T, ModelRoute]:
     last_error: ProviderError | None = None
     for route in routes:
         provider = providers[route.provider]
+        report = partial(on_error, route) if on_error else None
         if not await breaker.allow(route.provider):
-            last_error = ProviderUnavailableError(f"{route.provider} circuit open (failing recently)")
+            last_error = CircuitOpenError(f"{route.provider} circuit open (failing recently)")
+            if report:
+                report(last_error)
             log.info("%s circuit open; skipping to next fallback", route.provider)
             continue
         try:
-            result = await with_retries(partial(make_call, route, provider), provider, cfg)
+            result = await with_retries(partial(make_call, route, provider), provider, cfg, report)
         except FALLBACK_ON as e:
             await breaker.record_failure(route.provider)
             last_error = e

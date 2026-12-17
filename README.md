@@ -58,6 +58,53 @@ flowchart TB
     class Client client
 ```
 
+## Admin dashboard
+
+A React + Vite app ([dashboard/](dashboard/)) that shows what the gateway is doing: traffic, spend, latency,
+cache and errors. It reads five admin-only endpoints that aggregate `usage_logs` and `provider_errors` in SQL.
+
+![Dashboard showing seeded mock traffic](docs/dashboard.png)
+
+**Run it**
+
+```bash
+docker compose up -d                  # the gateway on localhost:8000
+python scripts/seed_traffic.py        # optional: 200 mock requests (cache hits, retries, fallbacks, errors)
+cd dashboard && npm install && npm run dev   # http://localhost:5173, sign in with ADMIN_API_KEY from .env
+```
+
+The Vite dev server proxies `/admin` to the gateway (`GATEWAY_URL`, default `http://localhost:8000`), so the
+browser talks to a single origin and no CORS setup is needed. `seed_traffic.py` creates its own high-limit key
+with the admin key, uses only mock models (no provider keys, no cost) and revokes the key when done.
+
+**Endpoints** (all take `?hours=` for the time window, max 30 days, and require the admin key)
+
+| Endpoint | Returns |
+|---|---|
+| `GET /admin/me` | 200 if the admin key is valid (the login check) |
+| `GET /admin/stats/usage?bucket=minute\|hour\|day` | requests, tokens and cost per time bucket; empty buckets are zero-filled |
+| `GET /admin/stats/cost` | spend per API key and per *served* model (after fallbacks), plus the total, from one `GROUPING SETS` scan |
+| `GET /admin/stats/latency` | p50 / p95 / p99 / max of successful requests: provider calls, cache hits and per model, kept apart |
+| `GET /admin/stats/cache` | exact hits, semantic hits, misses and bypasses; hit rate = hits / lookups |
+| `GET /admin/stats/errors` | what clients saw (final status per request) and what providers did (every failed attempt) |
+
+**Design notes**
+- **Errors are counted twice, on purpose.** `usage_logs` has one row per request with the final outcome, so a
+  failure that a retry or fallback rescued never appears there. Every failed provider attempt (and every skip
+  because a circuit was open) is also written to `provider_errors`. In the seeded demo, clients saw 0 errors
+  from the 22 requests to `mock-fallback`, while `provider_errors` showed 21 failed attempts and 24
+  circuit-open skips on the provider behind it.
+- **Hit rate excludes bypasses.** Requests that can never be cached (default temperature, streams) are logged
+  as `BYPASS`, not `MISS`, so they don't drag the hit rate down.
+- **No data is `null`, not `0`.** A p99 or a hit rate with nothing to measure is shown as "—".
+- **Percentiles, not averages.** One test has 98 requests at 100 ms and 2 at 5 s: the average says 198 ms, the
+  p99 says 5 s.
+
+**Auth.** The login form takes the gateway's `ADMIN_API_KEY`, checks it against `/admin/me` and keeps it in
+`sessionStorage`. Every request sends it as a Bearer token, and any 401 signs you out. This is fine for a single
+admin running the dashboard locally. Script on the page can read `sessionStorage`, though, so a production
+deployment should use an httpOnly session cookie with CSRF protection instead.
+
 ## Semantic cache: choosing the similarity threshold
 
 The semantic cache reuses an answer when a new question's embedding (nomic-embed-text) is close enough to a

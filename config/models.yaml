@@ -75,3 +75,8 @@ models:
   mock-flaky:
     provider: mock-flaky
     model: mock-model
+  # Demo: always fails, always rescued by `mock` (shows failures clients never see)
+  mock-fallback:
+    provider: mock-fail
+    model: mock-model
+    fallbacks: [mock]

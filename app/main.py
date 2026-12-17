@@ -34,9 +34,10 @@ from app.schemas.openai import (
     CompletionUsage,
 )
 from app.semantic import SemanticStore
+from app.stats import router as stats_router
 from app.streaming import openai_sse
 from app.tokens import estimate_request_tokens
-from app.usage import UsageLogger, UsageRecord
+from app.usage import ProviderErrorRecord, UsageLogger, UsageRecord
 
 
 # Runs on startup (before yield) and shutdown (after yield).
@@ -67,6 +68,7 @@ async def lifespan(app:FastAPI):
 
 app = FastAPI(title="LLM Gateway", lifespan=lifespan)
 app.include_router(admin_router)
+app.include_router(stats_router)
 
 # Runs around every request: adds the rate-limit headers set by the rate_limit dependency
 @app.middleware("http")
@@ -96,6 +98,7 @@ async def chat_completions(body: ChatCompletionRequest,
     # Find which provider handles this model name
     route = app.state.config.models.get(body.model)
 
+    cache_status: str | None = None  # set once the cache has been checked
     # Queue one usage row (instant; written to postgres in the background)
     def record(status: int, usage: Usage|None = None, 
                error: str | None = None, 
@@ -116,7 +119,15 @@ async def chat_completions(body: ChatCompletionRequest,
             cost_usd=used.cost(usage.input_tokens, usage.output_tokens) if used and not cache_hit else 0.0,
             error=error,
             fallback=served is not None and served is not route,
-            cache_hit=cache_hit
+            cache_hit=cache_hit,
+            cache_status=cache_status
+        ))
+
+    # Queue one provider_errors row per failed attempt, including ones a fallback rescues
+    def attempt_failed(r: ModelRoute, e: ProviderError) -> None:
+        app.state.usage.log(ProviderErrorRecord(
+            api_key_id=api_key.id, model=body.model, provider=r.provider, provider_model=r.model,
+            error_type=type(e).__name__, error=str(e)[:500],
         ))
 
     if route is None:
@@ -127,12 +138,15 @@ async def chat_completions(body: ChatCompletionRequest,
     # cache check comes before the TPM reservation: a hit uses no provider tokens
     opt_in = request.headers.get("X-Gateway-Cache") == "force"
     key = cache_key(body) if is_cacheable(body, opt_in) else None
+    cache_status = "MISS" if key else "BYPASS"  # a hit below overrides this
 
     # Answer from a cache: log it as a free hit and say which cache answered
     def cache_hit(cached: ChatCompletionResponse, kind: str) -> ChatCompletionResponse:
+        nonlocal cache_status
+        cache_status = kind
         record(200, Usage(input_tokens=cached.usage.prompt_tokens,
                           output_tokens=cached.usage.completion_tokens), cache_hit=True)
-        response.headers["X-Cache"] = kind
+        response.headers["X-Cache"] = cache_status
         return cached
 
     # 1. Exact cache (Redis): same request, word for word
@@ -186,7 +200,7 @@ async def chat_completions(body: ChatCompletionRequest,
             (first, chunks), served = await call_with_fallbacks(routes, 
                                     app.state.providers, 
                                     app.state.config.retry, open_stream,
-                                    breaker=app.state.breaker)
+                                    breaker=app.state.breaker, on_error=attempt_failed)
         except ProviderError as e:
             http_error = to_http_error(e)
             record(http_error.status_code, error=str(e))
@@ -197,6 +211,7 @@ async def chat_completions(body: ChatCompletionRequest,
             if error is None:
                 record(200, usage, served=served)
             else:
+                attempt_failed(served, error)  # failed mid-stream: no retry possible, still a provider failure
                 record(to_http_error(error).status_code, usage, str(error), served=served)
             await settle(usage)
 
@@ -216,7 +231,8 @@ async def chat_completions(body: ChatCompletionRequest,
             app.state.providers, 
             app.state.config.retry, 
             lambda r, p: p.chat(request_for(r)),
-            breaker=app.state.breaker
+            breaker=app.state.breaker,
+            on_error=attempt_failed,
         )
     except ProviderError as e:
         http_error = to_http_error(e)

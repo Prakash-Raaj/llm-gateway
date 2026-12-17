@@ -1,0 +1,86 @@
+/* Light and dark tokens; text always uses text inks, status colors only mark icons */
+:root {
+  color-scheme: light;
+  --surface-0: #f6f6f4;
+  --surface-1: #ffffff;
+  --border: #e2e2de;
+  --text-primary: #191919;
+  --text-secondary: #666666;
+  --accent: #257de0;
+  --warning: #b97800;
+  --critical: #dc3c3d;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--surface-0);
+  color: var(--text-primary);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --surface-0: #111111;
+    --surface-1: #191919;
+    --border: #2e2e2e;
+    --text-primary: #efefef;
+    --text-secondary: #9c9c9c;
+    --accent: #338ced;
+    --warning: #fbb315;
+    --critical: #f05a5b;
+  }
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+h3 { font-size: 0.875rem; margin: 0 0 0.5rem; color: var(--text-secondary); font-weight: 600; }
+.muted { color: var(--text-secondary); }
+.small { font-size: 0.8125rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+code { font-size: 0.8125rem; }
+
+button, select, input {
+  font: inherit; padding: 0.45rem 0.8rem; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
+}
+button { background: var(--accent); border-color: var(--accent); color: #fff; cursor: pointer; }
+button.secondary { background: var(--surface-1); color: var(--text-primary); border-color: var(--border); }
+button:disabled { opacity: 0.6; cursor: default; }
+.error { color: var(--critical); }
+
+/* Login */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 1rem; }
+.login form {
+  width: min(360px, 100%); display: grid; gap: 0.6rem; padding: 2rem;
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+}
+.login .muted { margin: 0 0 0.75rem; }
+.login label { font-size: 0.875rem; font-weight: 600; }
+
+/* Dashboard */
+.dashboard { max-width: 1200px; margin: 0 auto; padding: 1.5rem; display: grid; gap: 1.5rem; }
+.dashboard header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; }
+.controls { display: flex; gap: 0.5rem; }
+section { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; }
+section.tiles, section.grid { background: none; border: 0; padding: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1.5rem; }
+section.grid > div { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 1.25rem; }
+.stack { display: grid; gap: 1.5rem; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1rem; }
+.tile { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.25rem; }
+.tile-label { font-size: 0.8125rem; color: var(--text-secondary); }
+.tile-value { font-size: 1.75rem; font-weight: 600; margin-top: 0.25rem; }
+
+.table-wrap { overflow-x: auto; max-height: 420px; overflow-y: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+th { text-align: left; font-weight: 600; color: var(--text-secondary); position: sticky; top: 0; background: var(--surface-1); }
+th, td { padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+.empty { color: var(--text-secondary); font-size: 0.875rem; margin: 0; }
+.clip { display: inline-block; max-width: 280px; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.tag { font-size: 0.75rem; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 4px; padding: 0 0.3rem; }
+
+/* Status: icon carries the color, the word carries the meaning */
+.status .icon, .tile .status span { font-size: 0.85em; }
+.status.elevated .icon, .tile .status.elevated span { color: var(--warning); }
+.status.high .icon, .tile .status.high span { color: var(--critical); }
+.status-label, .tile .status { color: var(--text-secondary); font-size: 0.8125rem; }
