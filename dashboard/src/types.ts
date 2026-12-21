@@ -6,6 +6,12 @@ export interface UsageBucket {
   prompt_tokens: number;
   completion_tokens: number;
   cost_usd: number;
+  errors: number;
+  cache_lookups: number;
+  cache_hits: number;
+  p50_ms: number | null;
+  p95_ms: number | null;
+  provider_failures: number;
 }
 
 export interface CostTotals {
@@ -77,3 +83,25 @@ export interface ErrorReport {
     failures_by_type: Record<string, number>;
   }[];
 }
+
+// API keys (see app/admin.py); the full key is only ever in CreatedKey, once
+export interface KeyInfo {
+  id: number;
+  name: string;
+  key_prefix: string;
+  rpm_limit: number;
+  tpm_limit: number;
+  semantic_threshold: number | null; // null = the gateway's default
+  created_at: string;
+  revoked_at: string | null;
+}
+export interface CreatedKey extends Omit<KeyInfo, "key_prefix" | "revoked_at"> {
+  key: string;
+}
+export interface NewKey {
+  name: string;
+  rpm_limit?: number;
+  tpm_limit?: number;
+  semantic_threshold?: number | null;
+}
+export type KeyUpdate = Partial<Pick<KeyInfo, "rpm_limit" | "tpm_limit" | "semantic_threshold">>;

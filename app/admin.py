@@ -16,7 +16,7 @@ class CreateKeyRequest(BaseModel):
     tpm_limit: int = Field(100_000, gt=0) # LLM tokens per minute
     semantic_threshold: float | None = Field(None, gt=0, le=1)
 
-# Both optional: send only the limit you want to change
+# All optional: send only what you want to change; "semantic_threshold": null resets it to the default
 class UpdateKeyRequest(BaseModel):
     rpm_limit: int | None = Field(None, gt=0)
     tpm_limit: int | None = Field(None, gt=0)
@@ -90,10 +90,11 @@ async def update_key(key_id:int, body:UpdateKeyRequest, request: Request):
         """UPDATE api_keys
            SET rpm_limit = COALESCE($2, rpm_limit),  -- keep the old value if not sent
                tpm_limit = COALESCE($3, tpm_limit),
-               semantic_threshold = COALESCE($4, semantic_threshold)
+               semantic_threshold = CASE WHEN $5 THEN $4 ELSE semantic_threshold END  -- sent null = default
            WHERE id = $1
            RETURNING id, name, key_prefix, rpm_limit, tpm_limit, semantic_threshold, created_at, revoked_at""",
-        key_id, body.rpm_limit, body.tpm_limit, body.semantic_threshold
+        key_id, body.rpm_limit, body.tpm_limit, body.semantic_threshold,
+        "semantic_threshold" in body.model_fields_set,
     )
     if row is None:
         raise HTTPException(404, "Key not found")

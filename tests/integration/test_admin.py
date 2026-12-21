@@ -55,3 +55,17 @@ async def test_semantic_threshold_out_of_range_is_rejected(client, admin_headers
     for bad in (0, 1.5):
         res = await client.post("/admin/keys", json={"name": "a", "semantic_threshold": bad}, headers=admin_headers)
         assert res.status_code == 422
+
+async def test_semantic_threshold_null_resets_to_default(client, admin_headers):
+    body = {"name": "t", "semantic_threshold": 0.95}
+    key = (await client.post("/admin/keys", json=body, headers=admin_headers)).json()
+    res = await client.patch(f"/admin/keys/{key['id']}", json={"semantic_threshold": None}, headers=admin_headers)
+    assert res.status_code == 200
+    assert res.json()["semantic_threshold"] is None
+
+
+async def test_semantic_threshold_kept_when_not_sent(client, admin_headers):
+    body = {"name": "t", "semantic_threshold": 0.95}
+    key = (await client.post("/admin/keys", json=body, headers=admin_headers)).json()
+    res = await client.patch(f"/admin/keys/{key['id']}", json={"rpm_limit": 5}, headers=admin_headers)
+    assert (res.json()["rpm_limit"], res.json()["semantic_threshold"]) == (5, 0.95)

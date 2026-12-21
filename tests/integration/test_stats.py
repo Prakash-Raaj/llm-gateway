@@ -88,3 +88,39 @@ async def test_day_buckets(client, admin_headers, insert_usage):
 async def test_invalid_params_rejected(client, admin_headers, params):
     res = await client.get("/admin/stats/usage", params=params, headers=admin_headers)
     assert res.status_code == 422
+
+
+async def test_bucket_errors_and_cache_counts(client, admin_headers, insert_usage):
+    now = datetime.now(UTC)
+    await insert_usage(created_at=now, status_code=502, error="down")
+    await insert_usage(created_at=now, cache_status="HIT", cache_hit=True)
+    await insert_usage(created_at=now, cache_status="SEMANTIC_HIT", cache_hit=True)
+    await insert_usage(created_at=now, cache_status="MISS")
+    await insert_usage(created_at=now, cache_status="BYPASS")
+    [b] = [b for b in await get_usage(client, admin_headers, hours=1, bucket="hour") if b["requests"]]
+    assert (b["requests"], b["errors"], b["cache_lookups"], b["cache_hits"]) == (5, 1, 3, 2)
+
+
+async def test_bucket_latency_uses_successful_provider_calls_only(client, admin_headers, insert_usage):
+    now = datetime.now(UTC)
+    for latency in range(10, 101, 10):  # 10, 20, ..., 100 ms
+        await insert_usage(created_at=now, latency_ms=latency)
+    await insert_usage(created_at=now, latency_ms=1, cache_hit=True)  # cache hit: not a provider call
+    await insert_usage(created_at=now, latency_ms=9999, status_code=504, error="timeout")  # failure
+    [b] = [b for b in await get_usage(client, admin_headers, hours=1, bucket="hour") if b["requests"]]
+    assert (b["p50_ms"], b["p95_ms"]) == (50, 100)
+
+
+async def test_empty_bucket_has_no_latency(client, admin_headers):
+    buckets = await get_usage(client, admin_headers, hours=1, bucket="minute")
+    assert all(b["p50_ms"] is None and b["p95_ms"] is None for b in buckets)
+
+
+async def test_bucket_provider_failures_skip_circuit_open(client, admin_headers, insert_provider_error):
+    now = datetime.now(UTC)
+    await insert_provider_error(created_at=now)
+    await insert_provider_error(created_at=now, error_type="ProviderTimeoutError")
+    await insert_provider_error(created_at=now, error_type="CircuitOpenError")
+    await insert_provider_error(created_at=now - timedelta(hours=3))  # outside the 1h window
+    buckets = await get_usage(client, admin_headers, hours=1, bucket="minute")
+    assert sum(b["provider_failures"] for b in buckets) == 2

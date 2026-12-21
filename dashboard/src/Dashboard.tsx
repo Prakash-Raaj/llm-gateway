@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, Unauthorized } from "./api";
-import { bucketTime, int, ms, pct, severity, usd } from "./format";
+import { toChartRows, perBucket } from "./chartData";
+import { TimeChart } from "./Charts";
+import { bucketTime, compact, int, ms, msAxis, pct, pctAxis, severity, usd, usdAxis } from "./format";
 import { Table } from "./Table";
 import type { CacheReport, CostReport, ErrorReport, LatencyReport, LatencyStats, UsageBucket } from "./types";
 
@@ -55,31 +57,28 @@ export function Dashboard({ onLogout }: { onLogout: () => void }) {
     refresh();
   }, [refresh]);
 
-  return (
-    <main className="dashboard">
-      <header>
-        <h1>LLM Gateway</h1>
-        <div className="controls">
-          <label htmlFor="range" className="sr-only">Time range</label>
-          <select id="range" value={range.label}
-                  onChange={(e) => setRange(RANGES.find((r) => r.label === e.target.value)!)}>
-            {RANGES.map((r) => <option key={r.label}>{r.label}</option>)}
-          </select>
-          <button onClick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
-          <button className="secondary" onClick={onLogout}>Sign out</button>
-        </div>
-      </header>
+    return (
+    <>
+      <div className="toolbar">
+        <label htmlFor="range" className="sr-only">Time range</label>
+        <select id="range" value={range.label}
+                onChange={(e) => setRange(RANGES.find((r) => r.label === e.target.value)!)}>
+          {RANGES.map((r) => <option key={r.label}>{r.label}</option>)}
+        </select>
+        <button onClick={refresh} disabled={loading}>{loading ? "Loading…" : "Refresh"}</button>
+      </div>
 
       {error && <p className="error" role="alert">{error}</p>}
       {!stats && !error && <p className="muted">Loading…</p>}
       {stats && <StatsView stats={stats} bucket={range.bucket} />}
-    </main>
+    </>
   );
 }
 
 function StatsView({ stats, bucket }: { stats: Stats; bucket: string }) {
   const { usage, cost, latency, cache, errors } = stats;
   const active = usage.filter((b) => b.requests > 0).reverse(); // newest first
+    const rows = toChartRows(usage, bucket); // oldest first, empty buckets kept so gaps show as zero
   return (
     <>
       <section className="tiles" aria-label="Overview">
@@ -88,6 +87,38 @@ function StatsView({ stats, bucket }: { stats: Stats; bucket: string }) {
         <Tile label="Error rate" value={pct(errors.summary.error_rate)} status={severity(errors.summary.error_rate)} />
         <Tile label="Cache hit rate" value={pct(cache.total.hit_rate)} />
         <Tile label="Provider p95" value={ms(latency.provider?.p95_ms)} />
+      </section>
+      <section className="grid" aria-label="Traffic over time">
+        <div>
+          <h2>Requests {perBucket(bucket)}</h2>
+          <TimeChart rows={rows} kind="bar" integer format={int} axisFormat={compact}
+                     series={[{ key: "requests", name: "Requests", color: "var(--series-1)" }]} />
+        </div>
+        <div>
+          <h2>Cost {perBucket(bucket)}</h2>
+          <TimeChart rows={rows} kind="line" format={usd} axisFormat={usdAxis}
+                     series={[{ key: "cost", name: "Cost", color: "var(--series-1)" }]} />
+        </div>
+        <div>
+          <h2>Provider latency</h2>
+          <TimeChart rows={rows} kind="line" format={ms} axisFormat={msAxis} series={[
+            { key: "p50", name: "p50", color: "var(--series-1)" },
+            { key: "p95", name: "p95", color: "var(--series-2)" },
+          ]} />
+        </div>
+        <div>
+          <h2>Cache hit rate</h2>
+          <TimeChart rows={rows} kind="line" format={pct} axisFormat={pctAxis} domain={[0, 1]}
+                     series={[{ key: "hitRate", name: "Hit rate", color: "var(--series-1)" }]} />
+        </div>
+      </section>
+
+      <section>
+        <h2>Errors {perBucket(bucket)}</h2>
+        <TimeChart rows={rows} kind="bar" integer format={int} axisFormat={compact} series={[
+          { key: "errors", name: "Errors seen by clients", color: "var(--series-1)" },
+          { key: "providerFailures", name: "Failed provider attempts", color: "var(--series-2)" },
+        ]} />
       </section>
 
       <section>

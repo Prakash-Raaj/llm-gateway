@@ -21,6 +21,12 @@ class UsageBucket(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     cost_usd: float
+    errors: int
+    cache_lookups: int
+    cache_hits: int
+    p50_ms: int | None
+    p95_ms: int | None
+    provider_failures: int
 
 
 # Login check for the dashboard: 200 if admin key is valid, 401 otherwise
@@ -45,17 +51,43 @@ async def usage_over_time(
         WITH window_start AS (SELECT now() - make_interval(hours => $1) AS t),
         buckets AS (
             SELECT generate_series(date_trunc($2, (SELECT t FROM window_start)), date_trunc($2, now()), $3) AS bucket
+        ),
+        usage AS (
+            SELECT date_trunc($2, created_at) AS bucket,
+                   count(*)                                                      AS requests,
+                   coalesce(sum(prompt_tokens), 0)                               AS prompt_tokens,
+                   coalesce(sum(completion_tokens), 0)                           AS completion_tokens,
+                   coalesce(sum(cost_usd), 0)                                    AS cost_usd,
+                   count(*) FILTER (WHERE status_code >= 400)                    AS errors,
+                   count(*) FILTER (WHERE cache_status IN ('HIT', 'SEMANTIC_HIT', 'MISS')) AS cache_lookups,
+                   count(*) FILTER (WHERE cache_status IN ('HIT', 'SEMANTIC_HIT'))         AS cache_hits,
+                   percentile_disc(0.5)  WITHIN GROUP (ORDER BY latency_ms)
+                       FILTER (WHERE status_code = 200 AND NOT cache_hit)        AS p50_ms,
+                   percentile_disc(0.95) WITHIN GROUP (ORDER BY latency_ms)
+                       FILTER (WHERE status_code = 200 AND NOT cache_hit)        AS p95_ms
+            FROM usage_logs
+            WHERE created_at >= (SELECT t FROM window_start)
+            GROUP BY 1
+        ),
+        failures AS (
+            SELECT date_trunc($2, created_at) AS bucket, count(*) AS provider_failures
+            FROM provider_errors
+            WHERE created_at >= (SELECT t FROM window_start) AND error_type <> 'CircuitOpenError'
+            GROUP BY 1
         )
         SELECT b.bucket,
-               count(u.id)                          AS requests,
-               coalesce(sum(u.prompt_tokens), 0)     AS prompt_tokens,
-               coalesce(sum(u.completion_tokens), 0) AS completion_tokens,
-               coalesce(sum(u.cost_usd), 0)          AS cost_usd
+               coalesce(u.requests, 0)          AS requests,
+               coalesce(u.prompt_tokens, 0)     AS prompt_tokens,
+               coalesce(u.completion_tokens, 0) AS completion_tokens,
+               coalesce(u.cost_usd, 0)          AS cost_usd,
+               coalesce(u.errors, 0)            AS errors,
+               coalesce(u.cache_lookups, 0)     AS cache_lookups,
+               coalesce(u.cache_hits, 0)        AS cache_hits,
+               u.p50_ms, u.p95_ms,
+               coalesce(f.provider_failures, 0) AS provider_failures
         FROM buckets b
-        LEFT JOIN usage_logs u
-               ON u.created_at >= b.bucket AND u.created_at < b.bucket + $3
-              AND u.created_at >= (SELECT t FROM window_start)
-        GROUP BY b.bucket
+        LEFT JOIN usage u    USING (bucket)
+        LEFT JOIN failures f USING (bucket)
         ORDER BY b.bucket
         """,
         hours, bucket, step,

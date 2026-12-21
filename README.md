@@ -60,8 +60,10 @@ flowchart TB
 
 ## Admin dashboard
 
-A React + Vite app ([dashboard/](dashboard/)) that shows what the gateway is doing: traffic, spend, latency,
-cache and errors. It reads five admin-only endpoints that aggregate `usage_logs` and `provider_errors` in SQL.
+A React + Vite app ([dashboard/](dashboard/)) that shows what the gateway is doing and manages API keys.
+The **Stats** page charts requests, cost, p50/p95 latency, cache hit rate and errors over time (Recharts), with
+tables for the breakdowns. The **API keys** page creates, edits and revokes keys. Everything comes from
+admin-only endpoints that aggregate `usage_logs` and `provider_errors` in SQL.
 
 ![Dashboard showing seeded mock traffic](docs/dashboard.png)
 
@@ -69,20 +71,21 @@ cache and errors. It reads five admin-only endpoints that aggregate `usage_logs`
 
 ```bash
 docker compose up -d                  # the gateway on localhost:8000
-python scripts/seed_traffic.py        # optional: 200 mock requests (cache hits, retries, fallbacks, errors)
+python scripts/seed_traffic.py 600 --spread 20   # optional: mock traffic over 20 minutes, with a rush hour
 cd dashboard && npm install && npm run dev   # http://localhost:5173, sign in with ADMIN_API_KEY from .env
 ```
 
 The Vite dev server proxies `/admin` to the gateway (`GATEWAY_URL`, default `http://localhost:8000`), so the
 browser talks to a single origin and no CORS setup is needed. `seed_traffic.py` creates its own high-limit key
-with the admin key, uses only mock models (no provider keys, no cost) and revokes the key when done.
+with the admin key, uses only mock models (no provider keys, no cost) and revokes the key when done. Without
+`--spread` it sends everything at once, which shows up as a single spike on the charts.
 
 **Endpoints** (all take `?hours=` for the time window, max 30 days, and require the admin key)
 
 | Endpoint | Returns |
 |---|---|
 | `GET /admin/me` | 200 if the admin key is valid (the login check) |
-| `GET /admin/stats/usage?bucket=minute\|hour\|day` | requests, tokens and cost per time bucket; empty buckets are zero-filled |
+| `GET /admin/stats/usage?bucket=minute\|hour\|day` | per time bucket: requests, tokens, cost, errors, cache lookups and hits, p50/p95 latency, failed provider attempts; empty buckets are zero-filled |
 | `GET /admin/stats/cost` | spend per API key and per *served* model (after fallbacks), plus the total, from one `GROUPING SETS` scan |
 | `GET /admin/stats/latency` | p50 / p95 / p99 / max of successful requests: provider calls, cache hits and per model, kept apart |
 | `GET /admin/stats/cache` | exact hits, semantic hits, misses and bypasses; hit rate = hits / lookups |
@@ -96,9 +99,21 @@ with the admin key, uses only mock models (no provider keys, no cost) and revoke
   circuit-open skips on the provider behind it.
 - **Hit rate excludes bypasses.** Requests that can never be cached (default temperature, streams) are logged
   as `BYPASS`, not `MISS`, so they don't drag the hit rate down.
-- **No data is `null`, not `0`.** A p99 or a hit rate with nothing to measure is shown as "—".
+- **No data is `null`, not `0`.** A p99 or a hit rate with nothing to measure is shown as "—", and on the
+  charts as a gap in the line (a lone data point gets a dot so it stays visible).
+- **Counts per bucket, ratios in the browser.** The usage endpoint returns cache hits and lookups, not a hit
+  rate: counts can be summed across buckets, rates can't. Each bucket's numbers come from per-table
+  aggregates joined on the bucket, which avoids the row multiplication a direct `usage_logs` x
+  `provider_errors` join would cause.
 - **Percentiles, not averages.** One test has 98 requests at 100 ms and 2 at 5 s: the average says 198 ms, the
   p99 says 5 s.
+
+**API keys page.** Lists active keys newest first (revoked ones behind a toggle). A new key is shown once,
+with a copy button: the gateway stores only its hash. Editing sends only the changed fields to
+`PATCH /admin/keys/{id}`, where `"semantic_threshold": null` resets the key to the gateway default and leaving
+the field out keeps it (Pydantic's `model_fields_set` tells the two apart). Revoking asks for confirmation.
+
+![API keys page](docs/dashboard-keys.png)
 
 **Auth.** The login form takes the gateway's `ADMIN_API_KEY`, checks it against `/admin/me` and keeps it in
 `sessionStorage`. Every request sends it as a Bearer token, and any 401 signs you out. This is fine for a single
