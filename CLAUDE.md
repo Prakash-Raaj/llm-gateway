@@ -16,10 +16,10 @@ FastAPI (async), asyncpg + Postgres 17 with pgvector, Redis, httpx, Pydantic v2,
 - `app/auth.py`, `app/admin.py`: hashed API keys, Bearer auth, admin key endpoints (`rpm_limit`, `tpm_limit`).
 - `app/usage.py`, `app/db.py`: async usage logging to `usage_logs`; schema with `ALTER ... IF NOT EXISTS` migrations.
 - `app/stats.py`: admin-only read endpoints for the dashboard (`/admin/me`, `/admin/stats/usage|cost|latency|cache|errors`); `provider_errors` holds one row per failed provider attempt.
-- `dashboard/`: React + Vite admin dashboard (`npm run dev`, `npm test`, `npm run build`); Vite proxies `/admin` to the gateway.
+- `dashboard/`: React + Vite admin dashboard (`npm run dev`, `npm test`, `npm run build`); Vite proxies `/admin` to the gateway. Pages in the URL hash (`page.ts`): Stats (`Dashboard.tsx`, Recharts via `Charts.tsx`, data shaped in `chartData.ts`) and API keys (`Keys.tsx`, form logic in `keyForm.ts`). Logic lives in pure, Vitest-tested modules; charts are checked by eye.
 - `app/streaming.py`: provider chunks → OpenAI SSE; `on_finish` (async) logs usage and reconciles TPM.
 - `tests/`: unit tests; `tests/integration/`: real Postgres + Redis via testcontainers, app called through `httpx.ASGITransport`, mock-only config in `models.test.yaml`, chaos test.
-- `scripts/`: manual demos against the running gateway (burst test, flaky demo, OpenAI SDK).
+- `scripts/`: manual demos against the running gateway (burst test, flaky demo, OpenAI SDK); `seed_traffic.py --spread N` fills the dashboard with mock traffic over N minutes.
 
 ## Commands
 ```bash

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { api, checkKey, getKey, setKey, Unauthorized } from "./api";
+import { api, checkKey, createKey, getKey, revokeKey, setKey, Unauthorized, updateKey } from "./api";
 import { pct, severity, usd } from "./format";
 
 // Fake fetch that records the request and answers with `status`
@@ -18,6 +18,7 @@ describe("api", () => {
     setKey("secret");
     const fetch = mockFetch(200, { ok: 1 });
     expect(await api("/admin/stats/cost")).toEqual({ ok: 1 });
+    expect(fetch.mock.calls[0][1]?.method).toBe("GET");
     expect(fetch.mock.calls[0][1]?.headers).toEqual({ Authorization: "Bearer secret" });
   });
 
@@ -33,6 +34,40 @@ describe("api", () => {
     mockFetch(500);
     await expect(api("/admin/stats/cost")).rejects.toThrow("500");
     expect(getKey()).toBe("secret");
+  });
+});
+
+describe("key management", () => {
+  beforeEach(() => setKey("secret"));
+
+  it("POSTs a new key as JSON", async () => {
+    const fetch = mockFetch(201, { id: 1, key: "gw_full" });
+    expect(await createKey({ name: "laptop", rpm_limit: 30 })).toEqual({ id: 1, key: "gw_full" });
+    const [url, init] = fetch.mock.calls[0];
+    expect([url, init?.method]).toEqual(["/admin/keys", "POST"]);
+    expect(init?.headers).toEqual({ Authorization: "Bearer secret", "Content-Type": "application/json" });
+    expect(JSON.parse(init?.body as string)).toEqual({ name: "laptop", rpm_limit: 30 });
+  });
+
+  it("PATCHes and DELETEs by id", async () => {
+    const fetch = mockFetch(200, {});
+    await updateKey(7, { tpm_limit: 5000 });
+    await revokeKey(7);
+    expect(fetch.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+      ["/admin/keys/7", "PATCH"],
+      ["/admin/keys/7", "DELETE"],
+    ]);
+    expect(fetch.mock.calls[1][1]?.body).toBeUndefined();
+  });
+
+  it("shows FastAPI's error detail", async () => {
+    mockFetch(404, { detail: "Key not found or already revoked" });
+    await expect(revokeKey(7)).rejects.toThrow("Key not found or already revoked");
+  });
+
+  it("names the field in a validation error", async () => {
+    mockFetch(422, { detail: [{ loc: ["body", "rpm_limit"], msg: "Input should be greater than 0" }] });
+    await expect(createKey({ name: "x", rpm_limit: 0 })).rejects.toThrow("rpm_limit: Input should be greater than 0");
   });
 });
 

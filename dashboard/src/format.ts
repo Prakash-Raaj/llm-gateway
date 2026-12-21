@@ -20,3 +20,12 @@ export const bucketTime = (iso: string, bucket: string) =>
   new Date(iso).toLocaleString(undefined, bucket === "day"
     ? { dateStyle: "medium" }
     : { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+
+// Axis ticks: 1.2K, $0.0012 (two significant digits, never exponent notation)
+export const compact = (n: number) => n.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 1 });
+export const usdAxis = (n: number) => (n === 0 ? "$0" : `$${n.toLocaleString("en-US", { maximumSignificantDigits: 2 })}`);
+
+
+export const msAxis = (n: number) => `${compact(n)} ms`;
+export const pctAxis = (n: number) => `${Math.round(n * 100)}%`;
